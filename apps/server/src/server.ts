@@ -499,7 +499,11 @@ export function createProxyServer(options: ServerOptions) {
     host: options.host ?? '127.0.0.1',
   });
   // The service's own computer. Clients name it by its ID, in their language; the name is for the record.
-  const serverDevice: Device = { id: web.serverDeviceId, name: 'server', platform: 'linux' };
+  const serverDevice: Device = {
+    id: web.serverDeviceId,
+    name: 'server',
+    platform: process.platform === 'darwin' ? 'darwin' : 'linux',
+  };
   const originOf = (request: IncomingMessage) =>
     `${options.tls || options.reverseProxy ? 'https' : 'http'}://${request.headers.host}`;
   // Behind the reverse proxy every socket comes from the proxy itself; it passes the client on in X-Real-IP.

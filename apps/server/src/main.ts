@@ -37,6 +37,7 @@ const secrets = [
 // The file panel's SFTP server is kept from them too.
 if (options.files !== false) options.files = { ...options.files, secrets };
 if (native) removeFrpLeftovers();
+if (process.env.PROXY_WEB_DIR) options.webDirectory = process.env.PROXY_WEB_DIR;
 clearServiceVariables(process.env);
 // The CLI is the version this release was built and tested with (see scripts/install-linux.sh). Left to itself, an
 // interactive CLI in a terminal tells of a newer one and tries to install it over the pinned copy; every CLI the service
