@@ -13,6 +13,8 @@ node apps/cli/bin/ccdt.mjs -r         # 从这个项目的会话里选一个
 
 用法和本地的 `claude` 一样：窗口开着它就一直运行，断网会自动接回；退出 Claude Code 或关掉窗口就结束。运行 `ccdt --help` 查看全部命令。
 
+本地分支支持 `ccdt --yolo`，等同于 `ccdt --dangerously-skip-permissions`：将对应会话设为 `bypassPermissions`，交互终端启动 Claude 时传入 `--dangerously-skip-permissions`，`ccdt -p --yolo "任务"` 也使用相同模式。模式保存在会话中，后续不带参数恢复该会话仍会沿用；用 `ccdt --permission-mode default` 切回手动审批。不能与不同的 `--permission-mode` 同时使用，已有终端或运行中的会话需先结束再切换。Claude 自身的安全检查仍按上游行为处理。
+
 程序和其他 agent 用 `ccdt -p` 与跟进命令（`tasks.mjs`）或 `ccdt acp`（`acp.mjs`）把任务交给服务端上的 Claude；两者共用 `agent.mjs`：经服务端自己的对话发消息，从会话事件里跟到 Claude 停下等人或这一轮结束。用法见 [docs/cli.md](../../docs/cli.md#供程序和其他-agent-使用)。
 
 `ccdt memory`（`memory.mjs`）查看和改动项目的记忆共用，与图形客户端的“记忆…”发同样的命令（`project.memory.link` / `unlink`、`session.memory`）；谁和谁共用由 `apps/desktop/src/shared-memory.ts` 从服务端的项目列表读出，两边共用。用法见 [docs/cli.md](../../docs/cli.md#项目的记忆)。

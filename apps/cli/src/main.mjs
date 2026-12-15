@@ -24,6 +24,7 @@ import { mcpCommand } from './mcp.mjs';
 import { memoryCommand, sessionMemoryLine } from './memory.mjs';
 import { FIRST_UPGRADABLE, download, install } from './upgrade.mjs';
 import { EXIT } from './agent.mjs';
+import { configureSession, permissionMode } from './permissions.mjs';
 import { serveAcp } from './acp.mjs';
 import { failureText, t, useLanguage, wordsOf } from './i18n.mjs';
 import {
@@ -673,6 +674,7 @@ function usage(summary, device) {
 // again, picks another or quits.
 async function show(config, values, service, session, fresh) {
   const shown = {};
+  const configured = new Set();
   let closing = false;
   const close = async () => {
     if (closing) return;
@@ -764,6 +766,10 @@ async function show(config, values, service, session, fresh) {
         if (away && process.stdout.isTTY) process.stdout.write(`\x1b]0;${named('ccdt')}\x07`);
         const opening = !away && open;
         if (!away) open = false;
+        if (!away && !configured.has(session.id)) {
+          await configureSession(service, session, values);
+          configured.add(session.id);
+        }
         result = away
           ? await standby(service, away, dim(t('cli:standby.keys')))
           : await relay(service, session.id, shown, process.stdin, process.stdout, {
@@ -1092,6 +1098,8 @@ export async function main(argv) {
         queue: { type: 'boolean' },
         'output-format': { type: 'string' },
         'permission-mode': { type: 'string' },
+        yolo: { type: 'boolean' },
+        'dangerously-skip-permissions': { type: 'boolean' },
         model: { type: 'string' },
         effort: { type: 'string' },
         title: { type: 'string' },
@@ -1121,6 +1129,12 @@ export async function main(argv) {
     return 2;
   }
   const { values, positionals } = parsed;
+  try {
+    permissionMode(values);
+  } catch (error) {
+    say(error.message);
+    return 2;
+  }
   const [command, ...rest] = positionals;
   let service;
   try {

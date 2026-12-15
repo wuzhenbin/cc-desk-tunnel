@@ -116,6 +116,18 @@ test('a connection signs in with a token that comes later, and fails with one th
   await assert.rejects(unread.open(Promise.reject(new Error('读不到')), randomUUID()), /读不到/);
 });
 
+for (const flag of ['yolo', 'dangerously-skip-permissions'])
+  test(`ccdt -p --${flag} configures the session before running the task`, async (t) => {
+    const f = await fixture(t);
+    const a = f.run();
+    assert.equal(
+      await printTask(a.context, { [flag]: true, 'output-format': 'json' }, '看一下项目'),
+      EXIT.done,
+    );
+    const session = (await f.connect()).sessions.get(a.json().session_id);
+    assert.equal(session.permissionMode, 'bypassPermissions');
+  });
+
 test('ccdt -p starts a session of this directory, waits for the turn and prints the reply', async (t) => {
   const f = await fixture(t);
   const a = f.run();

@@ -86,6 +86,7 @@ export function terminalArguments(
     ...(!resume && givenTitle(session) ? [`--name=${session.title}`] : []),
     '--permission-mode',
     session.permissionMode === 'default' ? 'manual' : session.permissionMode,
+    ...(session.permissionMode === 'bypassPermissions' ? ['--dangerously-skip-permissions'] : []),
     '--append-system-prompt',
     sessionPrompt(
       session.projectPath,

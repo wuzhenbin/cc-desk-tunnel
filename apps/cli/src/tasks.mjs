@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import { tasksOf } from '@cc-desk-tunnel/protocol';
 import { EXIT, Follow, exitOf, findSession, follow, said, subscribe, takenUp } from './agent.mjs';
 import { t } from './i18n.mjs';
+import { configureSession } from './permissions.mjs';
 
 // The commands of ccdt for programs and other agents: `ccdt -p` as `claude -p` is written, and the commands that
 // follow a session afterwards. `context` brings what main.mjs knows: how to sign in, and how to make sure this
@@ -184,19 +185,6 @@ const timeoutOf = (values) => {
   return seconds * 1000;
 };
 
-// The session settings a task asks for, applied before its message; the rest stay as the session has them.
-async function configure(service, session, values) {
-  const mode = values['permission-mode'];
-  if (!mode && !values.model && !values.effort) return;
-  await service.request({
-    type: 'session.configure',
-    sessionId: session.id,
-    permissionMode: mode ?? session.permissionMode ?? 'auto',
-    ...(values.model ? { model: values.model } : {}),
-    ...(values.effort ? { effort: values.effort } : {}),
-  });
-}
-
 // `ccdt -p "task"`: a new session of this directory's project (or -c the latest, -r <ID> a given one) is sent the
 // task, and the reply printed once Claude's turn ends or it waits on someone. `--bg` sends it and returns at once.
 export async function printTask(context, values, prompt) {
@@ -224,7 +212,7 @@ export async function printTask(context, values, prompt) {
       permissionMode: 'auto',
     };
   }
-  await configure(service, session, values);
+  await configureSession(service, session, values);
   // A queued message waits for the terminal to close, as the service keeps it.
   const terminal = values.queue ? undefined : held(service, session);
   if (!terminal) service = await context.keep(service, session);

@@ -221,6 +221,17 @@ test('a terminal launches the official CLI directly with remote guidance and no 
   };
   assert.equal(mode('default'), 'manual');
   assert.equal(mode('bypassPermissions'), 'bypassPermissions');
+  for (const permissionMode of ['auto', 'default', 'bypassPermissions'] as const) {
+    const launched = terminalArguments(
+      { executable: 'claude' },
+      { id: 's', projectPath: 'D:\\test', permissionMode } as Session,
+      own,
+    );
+    assert.equal(
+      launched.includes('--dangerously-skip-permissions'),
+      permissionMode === 'bypassPermissions',
+    );
+  }
 });
 
 test('a terminal resumes its session or creates it under the session ID, with its own settings', () => {
