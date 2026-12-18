@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, existsSync, readFileSync, copyFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { localCodex } from '../apps/cli/src/codex-command.mjs';
 
 const registry = 'https://registry.npmjs.org';
 const metadataUrl = `${registry}/@openai%2fcodex`;
@@ -15,11 +14,7 @@ async function metadata(tag) {
 }
 
 export async function stageRuntime(stage, system) {
-  if (!['win32-x64', 'darwin-arm64'].includes(system)) return;
-  const version =
-    process.env.CODEXDT_RUNTIME_VERSION ??
-    localCodex()?.version ??
-    (await metadata('latest')).version;
+  const version = process.env.CODEXDT_RUNTIME_VERSION ?? '0.179.0';
   if (!/^\d+\.\d+\.\d+(?:-[\da-z]+(?:[.-][\da-z]+)*)?$/i.test(version))
     throw Error(`Invalid Codex runtime version: ${version}`);
   const variant = `${version}-${system}`;
@@ -42,6 +37,9 @@ export async function stageRuntime(stage, system) {
     throw Error('Invalid Codex runtime checksum');
   if (response) writeFileSync(archive, bytes);
   execFileSync('tar', ['-xzf', archive, '-C', target, '--strip-components=3', 'package/vendor']);
+  const binary = system.startsWith('win32-') ? 'codex.exe' : 'codex';
+  if (!existsSync(join(target, 'bin', binary)))
+    throw Error(`Missing Codex executable in npm package for ${variant}`);
   copyFileSync(join(root, 'LICENSE'), join(target, 'LICENSE'));
   writeFileSync(
     join(target, 'NOTICE.txt'),

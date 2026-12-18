@@ -3,7 +3,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, mkdirSync } from 'node:fs';
+import {
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  existsSync,
+  mkdirSync,
+  unlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { X509Certificate } from 'node:crypto';
@@ -38,7 +46,7 @@ function temporary(t) {
 }
 
 test(
-  'reports the Codex version selected from PATH or an explicit override',
+  'reports the bundled Codex version and ignores Codex on PATH',
   {
     skip: process.platform === 'win32',
   },
@@ -46,19 +54,45 @@ test(
     const root = temporary(t);
     const onPath = join(root, 'codex');
     const explicit = join(root, 'custom-codex');
+    const install = join(root, 'install');
+    const bundled = join(install, 'vendor', 'codex', 'bin', 'codex');
+    const resolver = join(install, 'codex-command.mjs');
     writeFileSync(onPath, '#!/bin/sh\necho codex-cli 9.1.0\n', { mode: 0o700 });
     writeFileSync(explicit, '#!/bin/sh\necho codex-cli 9.2.0\n', { mode: 0o700 });
+    mkdirSync(join(bundled, '..'), { recursive: true });
+    writeFileSync(resolver, readFileSync(resolve('apps/cli/src/codex-command.mjs')));
+    const env = { ...process.env, PATH: root, CODEXDT_CODEX_PATH: '' };
     const report = async (override) => {
       const { stdout } = await promisify(execFile)(
         process.execPath,
         [resolve('apps/cli/bin/codexdt.mjs'), '--codex-version'],
-        { env: { ...process.env, PATH: root, CODEXDT_CODEX_PATH: override } },
+        { env: { ...env, CODEXDT_CODEX_PATH: override } },
       );
       return stdout.trim();
     };
-    assert.equal(await report(''), 'codex-cli 9.1.0');
+    await assert.rejects(report(''), /缺少项目 Codex CLI/);
     assert.equal(await report(explicit), 'codex-cli 9.2.0');
     await assert.rejects(report(join(root, 'missing')), /CODEXDT_CODEX_PATH/);
+    writeFileSync(bundled, '#!/bin/sh\necho codex-cli 9.3.0\n', { mode: 0o700 });
+    writeFileSync(
+      join(install, 'report.mjs'),
+      "globalThis.__CCDT_VERSION__ = 'test-package';\n" +
+        "const { localCodex } = await import('./codex-command.mjs');\n" +
+        "console.log(localCodex()?.version ?? 'missing');\n",
+    );
+    const bundledReport = async () => {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [join(install, 'report.mjs')],
+        {
+          env: { ...env, CODEXDT_CODEX_PATH: explicit },
+        },
+      );
+      return stdout.trim();
+    };
+    assert.equal(await bundledReport(), '9.3.0');
+    unlinkSync(bundled);
+    assert.equal(await bundledReport(), 'missing');
   },
 );
 

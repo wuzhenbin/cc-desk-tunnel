@@ -15,7 +15,7 @@ import { execute } from './codex-shell.mjs';
 const help = `codexdt login [隧道登录参数]
 codexdt [-c | -r <Codex 隧道会话 ID>] [--server <服务名>] [--yolo | --no-yolo] [-p "任务"]
   默认转发服务端官方 Codex TUI。--native 启动本机 TUI，--line 使用行式终端
-  --codex-version 显示客户端原生模式（--native、-i）选用的本机 Codex CLI 版本
+  --codex-version 显示客户端原生模式（--native、-i）选用的项目 Codex CLI 版本
                   默认全屏模式的服务端 Codex 版本见界面标题
   -i, --image     附加客户端图片，可重复使用
   -m, --model     指定原生模式模型
@@ -167,7 +167,7 @@ export async function codexMain(args) {
     }
     if (args[0] === '--codex-version') {
       const codex = localCodex();
-      if (!codex) throw Error('本机未安装 Codex CLI');
+      if (!codex) throw Error('缺少项目 Codex CLI，请更新 codexdt 安装包');
       console.log('codex-cli ' + codex.version);
       return 0;
     }
@@ -195,8 +195,8 @@ export async function codexMain(args) {
       ) {
         const codex = localCodex();
         if (codex) return await nativeChat(service, values, codex.command);
-        if (values.native || values.image) throw Error('此模式需要客户端安装 Codex CLI');
-        console.error('本机未安装 Codex CLI，使用行式模式。');
+        if (values.native || values.image) throw Error('缺少项目 Codex CLI，请更新 codexdt 安装包');
+        console.error('缺少项目 Codex CLI，使用行式模式。');
       }
       if (values.prompt) throw Error('行式模式请使用 -p "任务"');
       if (values.image) throw Error('-i 需要原生 Codex 模式');

@@ -33,7 +33,7 @@ rmSync(staging, { recursive: true, force: true });
 mkdirSync(stage, { recursive: true });
 await stageCcdt(root, stage, { version });
 stageCodex(stage, windows);
-if (process.env.CODEXDT_BUNDLE_CODEX === '1') await stageRuntime(stage, system);
+await stageRuntime(stage, system);
 if (windows) {
   for (const name of ['openssh', 'pwsh'])
     cpSync(join(vendor, name), join(stage, 'vendor', name), {
