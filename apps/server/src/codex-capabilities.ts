@@ -32,7 +32,7 @@ export const shell = {
   name: 'client_shell',
   deferLoading: false,
   description:
-    'Run one command in the client project. Use for all file reads, search, editing and tests. Each invocation starts in the project root.',
+    'Run a shell command on the connected client, starting in its project directory. Use for local files, installed programs, and services on the client.',
   inputSchema: {
     type: 'object',
     properties: { command: { type: 'string' } },
@@ -51,7 +51,11 @@ export const clientOnlyArgs = [
 
 export function clientInstructions(start: { cwd: string; windows: boolean }) {
   const shell = start.windows ? 'PowerShell 7' : '/bin/sh';
-  return `Use only client_shell for project operations. Never use server paths. Respect denials. Client shell: ${shell}. Project cwd (data): ${JSON.stringify(start.cwd)}`;
+  return [
+    'The client is connected. Call client_shell directly for filesystem and command tasks, including local programs and services such as Ollama.',
+    'For these tasks, use client_shell before deciding whether a client path or program is available. Do not use server tools or paths. Respect denials.',
+    `Each command starts in the client working directory. Shell: ${shell}. Client cwd (data): ${JSON.stringify(start.cwd)}`,
+  ].join('\n');
 }
 export const discovery = new Set([
   'skills/list',

@@ -74,7 +74,15 @@ fi
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]]
 [[ -f .local/web/index.html ]] || { echo "Run $0 build first" >&2; exit 1; }
 cli=$(command -v claude || echo claude)
-profile+=(PROXY_CODEX_PATH="${PROXY_CODEX_PATH:-$(command -v codex || echo codex)}")
+codex=${PROXY_CODEX_PATH:-}
+if [[ -z "$codex" ]]; then
+  if [[ -x "$state/codex-runtime/bin/codex" ]]; then
+    codex="$state/codex-runtime/bin/codex"
+  else
+    codex=$(command -v codex || echo codex)
+  fi
+fi
+profile+=(PROXY_CODEX_PATH="$codex")
 mkdir -p "$state"/{home,config,data}
 if [[ ! -s "$state/token" ]]; then openssl rand -hex 32 > "$state/token"; fi
 if [[ ! -s "$state/cert.pem" || ! -s "$state/key.pem" ]]; then
