@@ -16,6 +16,8 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { randomUUID, X509Certificate } from 'node:crypto';
+import { isIP } from 'node:net';
 import path from 'node:path';
 
 const START = '';
@@ -27,6 +29,43 @@ const STAGE_SIZE = { width: 1280, height: 800 };
 const WARM_MS = 20_000;
 // How long the user's close of a tab waits for its page to answer whether it may be left.
 const CLOSE_WAIT_MS = 2_000;
+// The certificate errors a browser lets the user go on past, as Chrome does (content/browser/ssl/ssl_manager.cc):
+// not a certificate revoked, malformed or otherwise invalid, nor any error on a site to be reached securely only
+// (HSTS, `strictTransport`).
+const PASSABLE = new Set([
+  'net::ERR_CERT_COMMON_NAME_INVALID',
+  'net::ERR_CERT_DATE_INVALID',
+  'net::ERR_CERT_AUTHORITY_INVALID',
+  'net::ERR_CERT_WEAK_SIGNATURE_ALGORITHM',
+  'net::ERR_CERT_WEAK_KEY',
+  'net::ERR_CERT_NAME_CONSTRAINT_VIOLATION',
+  'net::ERR_CERT_VALIDITY_TOO_LONG',
+  'net::ERR_CERTIFICATE_TRANSPARENCY_REQUIRED',
+  'net::ERR_CERT_SYMANTEC_LEGACY',
+]);
+// How many hosts' certificates are kept for the page's information.
+const CERTIFICATE_LIMIT = 200;
+// This computer itself: a browser does not call a plain page of it unsafe.
+const isLoopback = (host) =>
+  host === 'localhost' ||
+  host.endsWith('.localhost') ||
+  (isIP(host) === 4 && host.startsWith('127.')) ||
+  host === '[::1]';
+
+// What a certificate says of itself, as a browser's information on a page shows it.
+export function certificateFacts(pem) {
+  const certificate = new X509Certificate(pem);
+  const field = (text, name) => new RegExp(`^${name}=(.*)$`, 'm').exec(text)?.[1];
+  return {
+    subject: field(certificate.subject, 'CN') ?? field(certificate.subject, 'O') ?? '',
+    organization: field(certificate.subject, 'O') ?? null,
+    issuer: field(certificate.issuer, 'CN') ?? field(certificate.issuer, 'O') ?? '',
+    issuerOrganization: field(certificate.issuer, 'O') ?? null,
+    validFrom: new Date(certificate.validFrom).toISOString(),
+    validTo: new Date(certificate.validTo).toISOString(),
+    fingerprint: certificate.fingerprint256,
+  };
+}
 
 export const searchEngines = {
   bing: 'https://www.bing.com/search?q=%s',
@@ -108,7 +147,8 @@ export function createBrowserHost({
   log = () => {},
   words = (key) => key,
 }) {
-  const { WebContentsView, BaseWindow, session, Menu, clipboard, shell, app, dialog } = electron;
+  const { WebContentsView, BaseWindow, session, Menu, clipboard, shell, app, dialog, net } =
+    electron;
   const store = { tabs: [], active: null, history: [], settings: {}, ...readJson(storeFile, {}) };
   // What the user has set for the browser, with what holds until they do. `agentDownloads` and `agentUploads`:
   // whether Claude may bring files down from a page or hand this computer's files to one (`ask`, `allow`,
@@ -147,8 +187,91 @@ export function createBrowserHost({
   let stateTimer = null;
   let watched = null;
   const downloads = [];
-
+  // Each exception belongs to an origin, certificate and error. The page keeps what it loaded
+  // even when the user removes the exception in another tab.
+  const passed = new Map();
   const browserSession = session.fromPartition(partition);
+  // Chromium checks the certificate (-3 leaves its verdict alone). This hook only names a host,
+  // not the port or the tab. Don't guess between different trusted certificates for one host.
+  // For refused and excepted pages we have the exact certificate from certificate-error.
+  const certificates = new Map();
+  browserSession.setCertificateVerifyProc?.((request, callback) => {
+    const { hostname, certificate, verificationResult } = request;
+    if (verificationResult === 'net::OK' && certificate?.data) {
+      const previous = certificates.get(hostname);
+      certificates.delete(hostname);
+      certificates.set(
+        hostname,
+        previous === undefined || previous === certificate.data ? certificate.data : null,
+      );
+      if (certificates.size > CERTIFICATE_LIMIT)
+        certificates.delete(certificates.keys().next().value);
+    }
+    callback(-3);
+  });
+
+  // Chromium upgrades HSTS URLs before sending HTTP headers. Stop our own probes at that
+  // boundary, even for hosts without a plain HTTP server. Only an observed plain request
+  // permits an exception. A timeout, error or unrecognised redirect proves nothing.
+  const probes = new Map();
+  const probePath = `/.ccdt-${randomUUID()}/`;
+  const requests = browserSession.webRequest;
+  requests?.onBeforeSendHeaders({ urls: [`http://*${probePath}*`] }, ({ url }, cancel) => {
+    cancel({ cancel: true });
+    probes.get(url)?.(false);
+  });
+  function strictTransport(site) {
+    const host = new URL(site).hostname;
+    if (isIP(host.replace(/^\[|\]$/g, ''))) return Promise.resolve(false);
+    if (!net?.request || !requests || closed) return Promise.resolve(null);
+    const url = `http://${host}${probePath}${randomUUID()}`;
+    return new Promise((resolve) => {
+      let request;
+      const done = (strict) => {
+        if (!probes.delete(url)) return;
+        clearTimeout(timer);
+        resolve(strict);
+        try {
+          request?.abort();
+        } catch {
+          // The request has already ended.
+        }
+      };
+      probes.set(url, done);
+      const timer = setTimeout(() => done(null), 3000);
+      try {
+        request = net.request({
+          url,
+          method: 'HEAD',
+          redirect: 'manual',
+          session: browserSession,
+          credentials: 'omit',
+        });
+        request.on('redirect', (_status, _method, _url, headers) =>
+          done(/hsts/i.test(String(headers?.['non-authoritative-reason'] ?? '')) ? true : null),
+        );
+        request.on('response', () => done(null));
+        request.on('error', () => done(null));
+        request.end();
+      } catch {
+        done(null);
+      }
+    });
+  }
+  // How safe the connection of the tab's page is, as a browser's address bar says: `secure`, `plain` (not
+  // encrypted), `refused` (warned of for its certificate), `passed` (its certificate is not trusted, and the user
+  // went on all the same), or nothing to say.
+  function securityOf(tab) {
+    if (tab.certificate) return 'refused';
+    if (tab.error) return null;
+    const site = siteOf(tab.url);
+    if (tab.url.startsWith('https:'))
+      return tab.documentCertificate?.site === site && !tab.documentCertificate.trusted
+        ? 'passed'
+        : 'secure';
+    if (tab.url.startsWith('http:')) return isLoopback(new URL(tab.url).hostname) ? null : 'plain';
+    return null;
+  }
   // A site asks for the camera, the microphone, the place, notifications: none is given yet. The clipboard a page
   // writes to on a click and the pointer lock of a game are a browser's ordinary manners.
   const granted = (permission) =>
@@ -267,6 +390,15 @@ export function createBrowserHost({
       canGoForward: tab.canGoForward,
       error: tab.error,
       crashed: tab.crashed,
+      // The page was refused for a certificate the browser does not trust: the error, and whether the user may go
+      // on past it (null while that is being found out), or why not (`strict`: the site is to be reached securely
+      // only; `invalid`: an error no browser lets be gone past; `unavailable`: a failed HSTS check).
+      certificate: tab.certificate && {
+        error: tab.certificate.error,
+        passable: tab.certificate.passable,
+        why: tab.certificate.why,
+      },
+      security: securityOf(tab),
       zoom: tab.zoom,
       found: tab.found,
       // Where the link under the pointer goes.
@@ -275,7 +407,6 @@ export function createBrowserHost({
       busy: tab.busy > 0,
       // Claude has used the tab (browser-agent.mjs says when): it is shown among Claude's.
       claude: tab.claude,
-      secure: tab.url.startsWith('https:'),
     };
   }
   function state() {
@@ -429,8 +560,10 @@ export function createBrowserHost({
     const url = urls.find((item) => /^https?:|^data:image\//.test(item));
     // A picture that comes once the tab has gone to another site is that of the page left.
     const site = siteOf(tab.url);
+    const request = Symbol();
+    tab.faviconRequest = request;
     const shown = (favicon) => {
-      if (siteOf(tab.url) !== site) return;
+      if (tab.faviconRequest !== request || siteOf(tab.url) !== site) return;
       tab.favicon = favicon;
       changed();
       save();
@@ -528,9 +661,13 @@ export function createBrowserHost({
       tab.loading = false;
       refresh();
     });
+    let navigation = 0;
     contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
       if (!mainFrame || inPlace) return;
+      navigation++;
       tab.error = null;
+      tab.certificate = null;
+      tab.faviconRequest = null;
       tab.crashed = false;
       tab.found = null;
       tab.finding = null;
@@ -553,9 +690,63 @@ export function createBrowserHost({
       visited(tab);
       for (const listener of tabListeners) listener({ type: 'navigated', tab });
     };
-    contents.on('did-navigate', navigated);
+    // Turning warnings back on does not make a document already loaded over an exception secure.
+    contents.on('did-navigate', (event, url) => {
+      const site = siteOf(url);
+      tab.documentCertificate = url.startsWith('https:')
+        ? {
+            site,
+            trusted: !passed.has(site),
+            pem: passed.get(site)?.pem ?? certificates.get(new URL(url).hostname),
+          }
+        : null;
+      navigated(event, url);
+    });
     contents.on('did-navigate-in-page', (event, url, mainFrame) => {
       if (mainFrame) navigated(event, url);
+    });
+    // Comes before `did-fail-load`: the page's own certificate is kept so that the error page can offer to go on,
+    // where a browser would.
+    contents.on('certificate-error', (event, url, error, certificate, callback, mainFrame) => {
+      const site = siteOf(url);
+      const key = `${certificate.fingerprint} ${error}`;
+      const eligible =
+        PASSABLE.has(error) && site?.startsWith('https:') && !!certificate.fingerprint;
+      const exception = passed.get(site);
+      const retry = eligible && exception?.key === key;
+      const at = navigation;
+      if (retry) event.preventDefault();
+      else callback(false);
+      if (!mainFrame && !retry) return;
+      const warning = {
+        site,
+        key,
+        pem: certificate.data,
+        error,
+        passable: eligible ? null : false,
+        why: eligible ? null : 'invalid',
+      };
+      const refuse = () => {
+        tab.certificate = warning;
+        for (const listener of tabListeners) listener({ type: 'certificate', tab, error });
+      };
+      if (!retry) refuse();
+      if (!eligible) return;
+      // An HSTS policy may have arrived since an earlier exception. Check again, including
+      // when another tab uses it. A stale result must never change a newer warning.
+      void strictTransport(site).then((strict) => {
+        if (retry) {
+          const current = !closed && !contents.isDestroyed() && at === navigation;
+          const allowed = current && strict === false && passed.get(site) === exception;
+          if (!allowed && mainFrame && current) refuse();
+          callback(allowed);
+          if (allowed || !mainFrame || !current) return;
+        }
+        if (tab.certificate !== warning || closed) return;
+        warning.passable = strict === false;
+        warning.why = strict === null ? 'unavailable' : strict ? 'strict' : null;
+        changed();
+      });
     });
     contents.on('did-fail-load', (_event, code, description, url, mainFrame) => {
       // -3 is a load given up for another, as a click on a second link while the first loads.
@@ -898,6 +1089,41 @@ export function createBrowserHost({
     if (tab.error || tab.crashed || !tab.view) return load(tab);
     tab.view.webContents.reload();
   }
+  // The user's choice alone: Claude's tools have no way to it. Only where a browser would let them.
+  function proceed(id) {
+    const tab = find(id);
+    const warning = tab?.certificate;
+    if (!warning?.passable || !tab.error || siteOf(tab.url) !== warning.site) return;
+    passed.set(warning.site, { key: warning.key, pem: warning.pem });
+    load(tab);
+  }
+  // The warnings of the tab's site are on again: its certificate is refused as at first. The connections already
+  // made to it went past the warning, and are closed, so that the next is checked afresh.
+  async function warnAgain(id) {
+    const tab = find(id);
+    if (!tab) return;
+    const site = siteOf(tab.url);
+    passed.delete(site);
+    await browserSession.closeAllConnections?.().catch?.(() => {});
+    changed();
+    reload(id);
+  }
+  // The certificate of the tab's page, as the information on a page shows it, and whether the browser trusted it.
+  function certificateOf(id) {
+    const tab = find(id);
+    if (!tab?.url.startsWith('https:')) return null;
+    const known = tab.certificate ?? tab.documentCertificate;
+    if (known?.site !== siteOf(tab.url)) return null;
+    if (!known?.pem) return null;
+    try {
+      return {
+        ...certificateFacts(known.pem),
+        trusted: known.trusted === true,
+      };
+    } catch {
+      return null;
+    }
+  }
   function stop(id) {
     contentsOf(id)?.stop();
   }
@@ -1094,6 +1320,9 @@ export function createBrowserHost({
     back,
     forward,
     reload,
+    proceed,
+    warnAgain,
+    certificateOf,
     stop,
     zoom,
     findInPage,
@@ -1138,6 +1367,8 @@ export function createBrowserHost({
       browserSession.off('will-download', onDownload);
       if (saveTimer) write();
       closed = true;
+      for (const done of probes.values()) done(null);
+      requests?.onBeforeSendHeaders(null);
       clearTimeout(saveTimer);
       clearTimeout(stateTimer);
       for (const tab of tabs) {

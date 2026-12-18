@@ -85,6 +85,7 @@ import SchedulePanel from './SchedulePanel.tsx';
 import { outcomeText, taskMessage, typeIntoTerminal, useSchedules } from './schedules.ts';
 import type { Scenario } from './Composer.tsx';
 import Conversation from './Conversation.tsx';
+import { pendingMessages } from './transcript.ts';
 import { BgTasksSidePanel } from './BgTasksPane.tsx';
 import { countRunningBgServices, sessionRunningBgServices, singleLineCommand } from './bgTasks.ts';
 import type { BgServiceTarget, SessionBgEntry } from './bgTasks.ts';
@@ -239,7 +240,8 @@ export function App({
   const refreshed = useRef(new Set<string>());
   // The folders that hold plain sessions; new ones are made in the first.
   const [workspaceRoots, setWorkspaceRoots] = useState<string[]>([]);
-  const [drafts, setDraft] = useDrafts();
+  const drafts = useDrafts();
+  const setDraft = drafts.set;
   const [scenario, setScenario] = useState<Scenario>('chat');
   const [slashOpen, setSlashOpen] = useState(false);
   // The side column is shown beside the page on a wide window and laid over it on a narrow one.
@@ -691,6 +693,32 @@ export function App({
     [selected?.id, recorded, unfinished],
   );
   const history = selected ? state.history[selected.id] : undefined;
+  // Messages sent while Claude works that it has not taken yet: shown below the conversation until it does, and
+  // taken back into the input box to be changed, as Claude Code does with the ones it queued.
+  const pending = useMemo(
+    () =>
+      pendingMessages(
+        events,
+        selected?.activeRun?.surface === 'terminal' ? undefined : selected?.activeRun?.id,
+      ),
+    [events, selected?.activeRun?.id, selected?.activeRun?.surface],
+  );
+  const takeBack = () => {
+    if (!selected || !pending.length) return;
+    const sessionId = selected.id;
+    void act(async () => {
+      const back: string[] = [];
+      try {
+        for (const message of pending) {
+          await client.request({ type: 'message.withdraw', sessionId, messageId: message.id });
+          back.push(message.text);
+        }
+      } finally {
+        if (back.length)
+          setDraft(sessionId, (current) => [...back, current].filter(Boolean).join('\n'));
+      }
+    });
+  };
   // Claude of the session in view setting to work in the built-in browser brings it into view, once a turn: put
   // away during the turn, it stays away. A call of the session's turn that has not ended, at a moment this
   // window's browser is at work, is taken for a call of this computer's browser. Calls already there when the
@@ -769,12 +797,10 @@ export function App({
   const compactable = terminalRun
     ? connected && !busy && terminalRun.activity === 'idle'
     : canCompact && !controlsDisabled;
-  const draft = selected ? (drafts[selected.id] ?? '') : '';
   // An element of a web page the user pointed at in the built-in browser: it joins the message being written,
   // named so that Claude finds it again, with a picture of it when one could be taken.
   const pickForClaude = async (pick: BrowserPick) => {
     if (!selected) return;
-    const before = drafts[selected.id] ?? '';
     let picture = '';
     if (pick.picture && browserState()?.settings.pickPicture !== false)
       try {
@@ -796,7 +822,7 @@ export function App({
     });
     setDraft(
       selected.id,
-      `${before.trimEnd()}${before.trim() ? '\n\n' : ''}${reference}${picture}`,
+      (before) => `${before.trimEnd()}${before.trim() ? '\n\n' : ''}${reference}${picture}`,
     );
   };
   // The last turn of the session did not reach its end: it can be taken up again from the message box.
@@ -1669,7 +1695,7 @@ export function App({
       show(response.sessionId);
     });
   }
-  async function send(text = draft, queued = false) {
+  async function send(text: string, queued = false) {
     if (!selected || !text.trim() || inputDisabled) return;
     const sessionId = selected.id;
     if (!queued && selected.activeRun && !nativeMode)
@@ -2854,6 +2880,8 @@ export function App({
               session={selected}
               here={!!selected && onThis(selected)}
               events={events}
+              pending={pending}
+              takeBack={inputDisabled || !ownsRun ? undefined : takeBack}
               history={history}
               connected={connected}
               native={nativeMode}
@@ -2882,6 +2910,7 @@ export function App({
                   : (id, text, deliveryStatus) => {
                       // Only a confirmed non-delivery can be resent in place. A missing receipt is not proof.
                       if (deliveryStatus === 'not_sent') {
+                        const draft = drafts.get(selected!.id);
                         if (draft && draft !== text) {
                           setError(t('session:message.draftFirst'));
                           return;
@@ -2903,14 +2932,18 @@ export function App({
                   });
                 });
               }}
-              backgroundTask={(toolId) => {
+              backgroundTask={(...toolIds) => {
                 void act(async () => {
-                  await client.request({
-                    type: 'run.task.background',
-                    sessionId: selected!.id,
-                    runId: selected!.activeRun!.id,
-                    toolId,
-                  });
+                  await Promise.all(
+                    toolIds.map((toolId) =>
+                      client.request({
+                        type: 'run.task.background',
+                        sessionId: selected!.id,
+                        runId: selected!.activeRun!.id,
+                        toolId,
+                      }),
+                    ),
+                  );
                 });
               }}
               stop={stopRun}
@@ -3103,8 +3136,7 @@ export function App({
                     ? undefined
                     : (position) => setMenu({ kind: 'move', sessionId: selected.id, ...position })
                 }
-                draft={draft}
-                setDraft={(text) => setDraft(selected.id, text)}
+                drafts={drafts}
                 native={nativeMode}
                 connected={connected}
                 busy={busy}
@@ -3126,8 +3158,10 @@ export function App({
                 tasks={tasks}
                 queueKey={prefs.shortcuts.enabled ? keyFor(prefs, 'queueSend') : ''}
                 enterQueues={prefs.enterQueues}
-                enqueue={() => void send(draft, true)}
+                enqueue={(text) => void send(text, true)}
                 queuePanel={queuePanel}
+                pending={pending.length > 0}
+                takeBack={inputDisabled || !ownsRun ? undefined : takeBack}
                 send={(text) => {
                   void send(text);
                 }}
