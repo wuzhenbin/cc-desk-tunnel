@@ -645,6 +645,24 @@ test("the terminal status line keeps what the CLI hands it, and still shows the 
     assert.equal(run(plain.command), '');
     assert.equal(readFileSync(status, 'utf8'), `${input}\n`);
   }
+  const projectLine = (path: string) => {
+    terminalSettings(
+      settings,
+      join(directory, 'terminal.hooks'),
+      undefined,
+      status,
+      user,
+      undefined,
+      undefined,
+      path,
+    );
+    return run(JSON.parse(readFileSync(settings, 'utf8')).statusLine.command);
+  };
+  if (process.platform !== 'win32') {
+    const project = String.raw`C:\工作 目录\it's $(echo wrong) %s`;
+    assert.equal(projectLine(project), `客户端目录  ${project}\n`);
+    assert.equal(projectLine('/work/other\n\x1b[31m'), '客户端目录  /work/other��[31m\n');
+  }
   // The user's own status line, with its padding, gets the same input and prints what it did.
   writeFileSync(
     user,
@@ -656,6 +674,10 @@ test("the terminal status line keeps what the CLI hands it, and still shows the 
   if (process.platform !== 'win32') {
     rmSync(status);
     assert.equal(run(own.command).trim(), String(input.length));
+    assert.match(
+      projectLine('/client/second'),
+      new RegExp(`^客户端目录  /client/second\\n\\s*${input.length}\\s*$`),
+    );
     assert.equal(readFileSync(status, 'utf8'), `${input}\n`);
   }
 });
