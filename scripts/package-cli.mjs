@@ -1,3 +1,5 @@
+import { stageRuntime } from './codex-runtime.mjs';
+import { stageCodex } from './codex-launchers.mjs';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,6 +32,8 @@ const stage = join(staging, 'ccdt');
 rmSync(staging, { recursive: true, force: true });
 mkdirSync(stage, { recursive: true });
 await stageCcdt(root, stage, { version });
+stageCodex(stage, windows);
+await stageRuntime(stage, system);
 if (windows) {
   for (const name of ['openssh', 'pwsh'])
     cpSync(join(vendor, name), join(stage, 'vendor', name), {

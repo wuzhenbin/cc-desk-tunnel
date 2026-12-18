@@ -1,3 +1,4 @@
+import { codexGateway } from './codex.ts';
 import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { createReadStream, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -316,6 +317,7 @@ export type ServerOptions = {
   stepMs?: number;
   allowedOrigins?: string[];
   claude?: ClaudeOptions;
+  codexPath?: string;
   tunnel?: TunnelOptions;
   tls?: { cert: Buffer; key: Buffer };
   reverseProxy?: boolean;
@@ -427,6 +429,9 @@ export function createProxyServer(options: ServerOptions) {
   // take the machine down, and every one of them with it.
   const capacity =
     options.maxRuns ?? Math.max(1, Math.floor((memoryTotal() - CLI_MEMORY) / CLI_MEMORY));
+  const codex = options.codexPath
+    ? codexGateway(options.dataDir, options.codexPath, capacity)
+    : undefined;
   // Background work that close() waits for.
   const tasks = new Set<Promise<unknown>>();
   const tunnelTasks = new Set<Promise<unknown>>();
@@ -2813,6 +2818,7 @@ export function createProxyServer(options: ServerOptions) {
       protocolVersion: PROTOCOL_VERSION,
       connectionId: peer.id,
       adapter,
+      ...(codex && { codex: 2 as const }),
       model: options.claude?.model,
       version,
       update: updates?.state,
@@ -3809,6 +3815,10 @@ export function createProxyServer(options: ServerOptions) {
             socket.close(4003, 'Browser execution frames are not allowed');
             return;
           }
+        }
+        if (codex && !peer.browser && (value as { type?: unknown } | null)?.type === 'codex') {
+          codex(socket, peer.device?.id, value);
+          return;
         }
         const credentials = tunnelCredentialsSchema.safeParse(value);
         if (credentials.success) {

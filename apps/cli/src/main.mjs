@@ -232,7 +232,7 @@ const carriedHere = (config, url) =>
 // the execution channel (`CC_DESK_TUNNEL_SERVICE`), in which case the user's default server stays untouched. The
 // connection opens an execution channel for Claude's commands as `tunnel` says, or a function of the service's
 // address says; by default it does unless another program of this computer carries them already (`carriedHere`).
-async function signIn(
+export async function signIn(
   config,
   values,
   quiet = false,

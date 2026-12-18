@@ -53,6 +53,7 @@ export function environmentConfig(env: NodeJS.ProcessEnv, defaultDataDir: string
           }
         : undefined,
     tunnel: native ? {} : undefined,
+    ...(native && env.PROXY_CODEX_PATH ? { codexPath: env.PROXY_CODEX_PATH } : {}),
     maxRuns,
     graceMs: grace === undefined ? undefined : grace * 1000,
     allowedOrigins: env.PROXY_ORIGINS?.split(','),

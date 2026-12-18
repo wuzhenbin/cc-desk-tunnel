@@ -26,6 +26,7 @@ fi
 # it would have the system ask about, or refuse, the Node and the SSH library inside.
 if [ "$(uname -s)" = Darwin ]; then xattr -dr com.apple.quarantine "$target" 2>/dev/null || true; fi
 mkdir -p "$HOME/.local/bin"
+ln -sf "$target/bin/codexdt" "$HOME/.local/bin/codexdt"
 # A desktop client that carries ccdt has made ~/.local/bin/ccdt its own (apps/desktop/electron/ccdt.mjs): that is the
 # ccdt the terminal runs, updated with the client, and it stays so.
 desktop=

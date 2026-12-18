@@ -6,7 +6,8 @@
   "type": "module",
   "description": "ccdt: the official Claude Code terminal of a CC Desk Tunnel service, in your own terminal",
   "bin": {
-    "ccdt": "bin/ccdt.mjs"
+    "ccdt": "bin/ccdt.mjs",
+    "codexdt": "bin/codexdt.mjs"
   },
   "dependencies": {
     "@cc-desk-tunnel/i18n": "0.0.0",

@@ -3,4 +3,7 @@ import { main } from '../src/main.mjs';
 import { argumentsAsWritten } from '../src/runtime.mjs';
 
 argumentsAsWritten();
-process.exitCode = await main(process.argv.slice(2));
+if (process.argv[2] === '--codexdt') {
+  const { codexMain } = await import('../src/codex.mjs');
+  process.exitCode = await codexMain(process.argv.slice(3));
+} else process.exitCode = await main(process.argv.slice(2));

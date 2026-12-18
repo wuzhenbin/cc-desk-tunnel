@@ -1,3 +1,6 @@
+export { packets, receiver, type Lane } from './codex-wire.ts';
+export { codexRequest } from './codex.ts';
+import { codexEvent } from './codex.ts';
 import { z } from 'zod';
 import { webCommandSchemas, webSettingsStateSchema, webTotpSetupSchema } from './web.ts';
 import { webCertificateStateSchema } from './web-certificate.ts';
@@ -1453,6 +1456,7 @@ export const sessionNoticeSchema = z.enum(['done', 'waiting']);
 export type SessionNotice = z.infer<typeof sessionNoticeSchema>;
 
 export const serverMessageSchema = z.discriminatedUnion('type', [
+  codexEvent,
   ...pluginMessageSchemas,
   ...bgMessageSchemas,
   z.object({
@@ -1478,6 +1482,7 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('ready'),
+    codex: z.union([z.literal(1), z.literal(2)]).optional(),
     protocolVersion: z.literal(PROTOCOL_VERSION),
     connectionId: id,
     adapter: z.enum(['simulation', 'claude-code']),

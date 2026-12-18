@@ -1,0 +1,511 @@
+import {
+  discovery,
+  threadMethods,
+  notifications,
+  preferences,
+  preferenceWrite,
+  historyPage,
+  editableSettings,
+} from './codex-capabilities.ts';
+import { spawn } from 'node:child_process';
+import { randomUUID, randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { WebSocket, WebSocketServer } from 'ws';
+import { codexRequest, packets, receiver } from '@cc-desk-tunnel/protocol';
+import type { sessions } from './codex.ts';
+
+type Store = ReturnType<typeof sessions>;
+type Options = {
+  root: string;
+  executable: string;
+  start: { cwd: string; windows: boolean; yolo: boolean };
+  store: Store;
+  session: ReturnType<Store['select']>;
+  active: Set<string>;
+  socket: WebSocket;
+  send: (action: string, data?: object) => void;
+};
+type Rpc = {
+  id?: string | number;
+  method?: string;
+  params?: Record<string, any>;
+  result?: any;
+  error?: { code?: number; message: string };
+};
+const readOnly = new Set([
+  ...discovery,
+  'thread/search',
+  'account/read',
+  'account/rateLimits/read',
+  'account/bedrock/checkGovCloudRequirements',
+  'modelProvider/list',
+  'model/list',
+  'config/read',
+  'configRequirements/read',
+  'collaborationMode/list',
+  'thread/list',
+  'thread/loaded/list',
+  'thread/read',
+  'thread/turns/list',
+  'thread/items/list',
+]);
+const scoped = new Set([
+  ...threadMethods,
+  'turn/start',
+  'turn/interrupt',
+  'turn/steer',
+  'thread/compact/start',
+  'thread/name/set',
+  'thread/unsubscribe',
+  'thread/rollback',
+  'thread/settings/update',
+  'thread/readState/update',
+  'thread/backgroundTerminals/list',
+]);
+const safeConfig = [
+  ...preferences,
+  'model',
+  'model_provider',
+  'model_context_window',
+  'model_reasoning_effort',
+  'model_reasoning_summary',
+  'model_verbosity',
+  'service_tier',
+  'web_search',
+];
+
+// The official TUI normally has administrative access to an app-server. Expose
+// only project-scoped conversations. Never proxy arbitrary file/config or
+// execution RPCs, thread paths, or a client-supplied executor URL.
+export function nativeCodex({
+  root,
+  executable,
+  start,
+  store,
+  session,
+  active,
+  socket,
+  send,
+}: Options) {
+  const cwd = join(root, 'codex', 'empty');
+  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  const token = randomBytes(32).toString('hex');
+  const relay = new WebSocketServer({
+    host: '127.0.0.1',
+    port: 0,
+    verifyClient: ({ req }: { req: import('node:http').IncomingMessage }) =>
+      req.headers.authorization === 'Bearer ' + token && !req.headers.origin,
+  });
+  const app = spawn(
+    executable,
+    ['app-server', '--enable', 'subagent_thread_environments', '--enable', 'multi_environment_mcp'],
+    { cwd, stdio: ['pipe', 'pipe', 'ignore'] },
+  );
+  const owned = new Map<string, string>();
+  const locked = new Set([session.id]);
+  active.add(session.id);
+  let executor: WebSocket | undefined,
+    closed = false,
+    initialized = false;
+  let init: Rpc | undefined;
+  let assigned = !!session.thread;
+  const environmentId = 'codexdt';
+  const environments = [{ environmentId, cwd: start.cwd }];
+  const pending = new Map<string | number, { method: string; target?: string }>();
+  const pages = new Map<string | number, ReturnType<typeof historyPage>>();
+  const binding = new Map<string, Rpc>();
+  const children = new Map<string, string>();
+  const skillPaths = new Set<string>();
+  const marketplaces = new Set<string>();
+  const plugins = new Set<string>();
+  const knownSkills = new Set<string>();
+  const approvals = new Set<number | string>();
+  const timer = setTimeout(() => stop('Codex 远程环境连接超时'), 45000);
+  function stop(message?: string) {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer);
+    if (message) send('error', { message });
+    for (const id of locked) active.delete(id);
+    executor?.terminate();
+    relay.close();
+    app.stdin.end();
+    app.kill();
+    const kill = setTimeout(() => app.kill('SIGKILL'), 3000).unref();
+    app.once('close', () => clearTimeout(kill));
+  }
+  socket.once('close', () => stop());
+  app.on('error', () => stop('服务端无法启动 codex app-server'));
+  app.on('exit', () => stop('服务端 Codex 退出，请检查版本和登录'));
+  app.stdin.on('error', () => stop('Codex 输入通道已关闭'));
+  relay.on('error', () => stop('无法连接客户端执行环境'));
+  relay.on('listening', () => {
+    if (!closed) send('native', { id: session.id, thread: session.thread });
+  });
+  relay.on('connection', (ws) => {
+    if (closed || executor) {
+      ws.terminate();
+      return;
+    }
+    executor = ws;
+    ws.on('message', (raw, binary) => {
+      for (const part of packets('executor', raw as Buffer, binary)) send('packet', part);
+    });
+    ws.on('error', () => stop('客户端执行环境异常'));
+    ws.on('close', () => stop('客户端执行环境已断开'));
+  });
+  function write(m: Rpc) {
+    if (!closed) app.stdin.write(JSON.stringify(m) + '\n');
+  }
+  function reply(m: Rpc) {
+    if (!closed)
+      for (const part of packets('rpc', Buffer.from(JSON.stringify(m)))) send('packet', part);
+  }
+  function project() {
+    return new Map([...store.list().map(({ thread, id }) => [thread, id] as const), ...owned]);
+  }
+  function request(m: Rpc) {
+    const { method, id } = m;
+    const p = m.params ?? {};
+    if (id === undefined) return;
+    if (!method) {
+      if (approvals.delete(id)) write({ id, result: m.result, error: m.error });
+      return;
+    }
+    const refuse = (message: string) => reply({ id, error: { code: -32601, message } });
+    if (
+      (typeof id !== 'number' && typeof id !== 'string') ||
+      String(id).startsWith('dt:') ||
+      pending.has(id)
+    )
+      return refuse('Invalid request ID');
+    if (method === 'initialize' && !init && !initialized) {
+      init = m;
+      write({
+        method,
+        id,
+        params: {
+          clientInfo: { name: 'codexdt', version: '1' },
+          capabilities: { experimentalApi: true },
+        },
+      });
+      return;
+    }
+    if (!initialized) return refuse('Not initialized');
+    const target = p.threadId;
+    if (target != null && !project().has(target)) return refuse('当前项目没有该会话');
+    if (method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork') {
+      if (method !== 'thread/start') {
+        const key = project().get(target);
+        if (!key) return refuse('当前项目没有该会话');
+        if (method === 'thread/resume') {
+          if (active.has(key) && !locked.has(key)) return refuse('此会话已被占用');
+          active.add(key);
+          locked.add(key);
+        }
+      }
+      const tools = Array.isArray(p.dynamicTools)
+        ? p.dynamicTools.filter(
+            (t) =>
+              (t.type === 'function' && /^client_mcp_[a-zA-Z0-9_-]+$/.test(t.name)) ||
+              (t.type === 'namespace' && t.name === 'codex_tui'),
+          )
+        : [];
+      m.params = {
+        cwd,
+        model: p.model,
+        serviceTier: p.serviceTier,
+        sandbox: start.yolo ? 'danger-full-access' : 'read-only',
+        approvalPolicy: start.yolo ? 'never' : 'on-request',
+        ...(method === 'thread/start'
+          ? {
+              environments,
+              historyMode: p.historyMode,
+              ephemeral: p.ephemeral,
+              dynamicTools: tools,
+              threadSource: 'user',
+            }
+          : {
+              threadId: target,
+              excludeTurns: p.excludeTurns,
+              ...(method === 'thread/fork'
+                ? { beforeTurnId: p.beforeTurnId, lastTurnId: p.lastTurnId }
+                : { initialTurnsPage: p.initialTurnsPage }),
+            }),
+      };
+    } else if (scoped.has(method)) {
+      if (!owned.has(target)) return refuse('请先恢复当前项目的会话');
+      if (method === 'thread/prepareApprovedPlan') delete p.attachmentPath;
+      if (method === 'turn/settings/update') m.params = { ...p, environments };
+      if (method === 'thread/settings/update') {
+        m.params = {
+          threadId: target,
+          ...editableSettings(p),
+          serviceTier: p.serviceTier,
+          environments,
+          model: p.model,
+          effort: p.effort,
+          summary: p.summary,
+          personality: p.personality,
+          collaborationMode: p.collaborationMode,
+        };
+      }
+      if (
+        ['turn/start', 'turn/steer', 'thread/queue/add', 'thread/queue/update'].includes(method)
+      ) {
+        if (
+          !Array.isArray(p.input) ||
+          p.input.some(
+            (i: any) =>
+              !['text', 'image', 'audio', 'mention'].includes(i.type) &&
+              !(i.type === 'skill' && skillPaths.has(i.path)),
+          )
+        )
+          return refuse('仅支持文字或已嵌入的附件');
+        m.params = {
+          threadId: target,
+          input: p.input,
+          expectedTurnId: p.expectedTurnId,
+          clientUserMessageId: p.clientUserMessageId,
+          queuedSubmissionId: p.queuedSubmissionId,
+          ...(method === 'turn/start'
+            ? {
+                environments,
+                model: p.model,
+                effort: p.effort,
+                summary: p.summary,
+                serviceTier: p.serviceTier,
+                personality: p.personality,
+                collaborationMode: p.collaborationMode,
+              }
+            : {}),
+        };
+      }
+    } else if (readOnly.has(method)) {
+      const ids = project();
+      if (
+        method.startsWith('thread/') &&
+        !['thread/loaded/list', 'thread/list', 'thread/search'].includes(method) &&
+        !ids.has(target)
+      )
+        return refuse('当前项目没有该会话');
+      if (method === 'thread/list' || method === 'thread/search') {
+        const selected = [...ids.keys()].filter(
+          (key) =>
+            (!p.includedThreadIds || p.includedThreadIds.includes(key)) &&
+            !p.excludedThreadIds?.includes(key),
+        );
+        const page = historyPage(selected, p);
+        if (!page.query.includedThreadIds.length)
+          return reply({
+            id,
+            result: { data: [], nextCursor: null, backwardsCursor: null, readStates: null },
+          });
+        pages.set(id, page);
+        m.params = page.query;
+      }
+      if (['skills/list', 'hooks/list', 'plugin/list', 'plugin/installed'].includes(method))
+        m.params = method === 'hooks/list' && target ? { threadId: target } : { ...p, cwds: [cwd] };
+      if (method === 'skills/config/write' && (!p.path || !knownSkills.has(p.path)))
+        return refuse('仅可修改已发现的技能');
+      if (method === 'plugin/uninstall' && !plugins.has(p.pluginId))
+        return refuse('请先列出已安装的插件');
+      if (
+        ['plugin/read', 'plugin/install'].includes(method) &&
+        p.marketplacePath &&
+        !marketplaces.has(p.marketplacePath)
+      )
+        return refuse('未知插件市场');
+      if (method === 'permissionProfile/list') m.params = { ...p, cwd };
+      if (method === 'config/value/write' || method === 'config/batchWrite') {
+        if (!preferenceWrite(method, p)) return refuse('仅允许修改 Codex 偏好设置');
+      }
+      if (method === 'config/read') m.params = { cwd, includeLayers: false };
+      if (method === 'account/read') m.params = { refreshToken: false };
+    } else return refuse('codexdt 不支持 ' + method);
+    pending.set(id, { method, target });
+    write({ id, method: method === 'thread/search' ? 'thread/list' : method, params: m.params });
+  }
+  function response(m: Rpc) {
+    const { id, method, result, params: p } = m;
+    if (id === init?.id && init && !initialized) {
+      if (m.error) return stop(m.error.message);
+      init = m;
+      write({ method: 'initialized', params: {} });
+      const address = relay.address();
+      if (!address || typeof address === 'string') return stop('执行端口不可用');
+      write({
+        id: 'dt:add',
+        method: 'environment/add',
+        params: {
+          environmentId,
+          execServerUrl: 'ws://127.0.0.1:' + address.port,
+          authBearerToken: token,
+        },
+      });
+      return;
+    }
+    if (id === 'dt:account') {
+      if (m.error) return stop(m.error.message);
+      if (!result.account && result.requiresOpenaiAuth) return stop('请在服务端执行 codex login');
+      initialized = true;
+      clearTimeout(timer);
+      reply(init!);
+      return;
+    }
+    if (id === 'dt:add' || id === 'dt:info') {
+      if (m.error) return stop('Codex 执行环境初始化失败 ' + m.error.message);
+      if (id === 'dt:add')
+        write({ id: 'dt:info', method: 'environment/info', params: { environmentId } });
+      else {
+        if (!executor || !init) return stop('客户端执行环境不可用');
+        write({ id: 'dt:account', method: 'account/read', params: { refreshToken: false } });
+      }
+      return;
+    }
+    if (typeof id === 'string' && binding.has(id)) {
+      const original = binding.get(id)!;
+      binding.delete(id);
+      if (m.error) return stop(m.error.message);
+      reply(original);
+      return;
+    }
+    if (method) {
+      if (method === 'thread/started' && p?.thread) {
+        const t = p.thread;
+        if (!owned.has(t.id) && owned.has(t.parentThreadId)) {
+          const key = 'codex-' + randomUUID();
+          children.set(t.id, t.parentThreadId);
+          owned.set(t.id, key);
+          locked.add(key);
+          active.add(key);
+        }
+        if (!owned.has(t.id)) return;
+        t.cwd = start.cwd;
+        return reply(m);
+      }
+      if (p?.threadId && !owned.has(p.threadId)) return;
+      if (method === 'thread/settings/updated' && p?.threadSettings)
+        p.threadSettings.cwd = start.cwd;
+      if ((method === 'turn/started' || method === 'turn/completed') && !children.has(p?.threadId))
+        store.save(owned.get(p!.threadId)!, p!.threadId);
+      if (id != null) {
+        if (
+          !p?.threadId ||
+          (!method.startsWith('item/') && method !== 'mcpServer/elicitation/request')
+        )
+          return write({ id, error: { message: 'Unsupported request', code: -32601 } });
+        approvals.add(id);
+      } else if (!p?.threadId && !notifications.has(method)) return;
+      reply(m);
+      return;
+    }
+    if (id == null) return;
+    const info = pending.get(id);
+    pending.delete(id);
+    if (!info) return;
+    const page = pages.get(id);
+    pages.delete(id);
+    if (m.error) return reply(m);
+    if (info.method === 'skills/list' || info.method === 'hooks/list') {
+      for (const row of result.data) {
+        row.cwd = start.cwd;
+        for (const skill of row.skills ?? []) {
+          knownSkills.add(skill.path);
+          if (skill.enabled) skillPaths.add(skill.path);
+          else skillPaths.delete(skill.path);
+        }
+      }
+    }
+    if (info.method === 'plugin/list' || info.method === 'plugin/installed') {
+      for (const market of result.marketplaces ?? []) {
+        if (market.path) marketplaces.add(market.path);
+        for (const plugin of market.plugins ?? []) if (plugin.installed) plugins.add(plugin.id);
+      }
+    }
+    if (info.method === 'thread/unsubscribe' && info.target && result.status === 'unsubscribed') {
+      const key = owned.get(info.target);
+      if (key) {
+        active.delete(key);
+        locked.delete(key);
+        owned.delete(info.target);
+      }
+    }
+    if (info.method === 'account/read' && !result.account && result.requiresOpenaiAuth)
+      return stop('请在服务端执行 codex login');
+    if (info.method === 'config/read') {
+      m.result = {
+        config: Object.fromEntries(safeConfig.map((k) => [k, result.config[k]])),
+        origins: {},
+        layers: null,
+      };
+    }
+    if (['thread/start', 'thread/resume', 'thread/fork'].includes(info.method)) {
+      const thread = result.thread;
+      if (
+        info.method === 'thread/start' &&
+        thread.environments?.[0]?.environmentId !== environmentId
+      )
+        return stop('服务端不支持客户端执行环境');
+      if (info.method === 'thread/resume' && info.target !== thread.id)
+        return stop('Codex 会话不匹配');
+      const key = project().get(thread.id) ?? (!assigned ? session.id : 'codex-' + randomUUID());
+      assigned = true;
+      active.add(key);
+      locked.add(key);
+      owned.set(thread.id, key);
+      result.cwd = start.cwd;
+      if (info.method !== 'thread/start') {
+        thread.cwd = start.cwd;
+        const bindId = 'dt:bind:' + randomUUID();
+        binding.set(bindId, m);
+        write({
+          id: bindId,
+          method: 'thread/settings/update',
+          params: { threadId: thread.id, environments },
+        });
+        return;
+      }
+    }
+    if (result?.thread) result.thread.cwd = start.cwd;
+    if (page) {
+      const ids = project();
+      result.data = result.data
+        .filter((t: any) => ids.has(t.id))
+        .map((t: any) => ({ ...t, cwd: start.cwd }));
+      result.readStates = null;
+      result.backwardsCursor = null;
+      result.nextCursor = page.next(result.nextCursor);
+      if (info.method === 'thread/search')
+        result.data = result.data.map((thread: any) => ({ thread, snippet: thread.preview }));
+    }
+    if (info.method === 'thread/loaded/list')
+      result.data = result.data.filter((key: string) => owned.has(key));
+    reply(m);
+  }
+  createInterface({ input: app.stdout }).on('line', (line) => {
+    if (!closed)
+      try {
+        response(JSON.parse(line));
+      } catch (e) {
+        stop((e as Error).message);
+      }
+  });
+  const receive = receiver((lane, data, binary) => {
+    if (lane === 'rpc') request(JSON.parse(data.toString()));
+    else if (executor?.readyState === WebSocket.OPEN) executor.send(data, { binary });
+    else stop('客户端执行环境未连接');
+  });
+  return (raw: unknown) => {
+    if (closed) return;
+    try {
+      const frame = codexRequest.parse(raw);
+      if (frame.action !== 'packet') return stop('无效的 Codex 远程请求');
+      receive(frame);
+    } catch {
+      stop('Codex 远程协议错误');
+    }
+  };
+}
