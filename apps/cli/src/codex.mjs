@@ -15,7 +15,8 @@ import { execute } from './codex-shell.mjs';
 const help = `codexdt login [隧道登录参数]
 codexdt [-c | -r <Codex 隧道会话 ID>] [--server <服务名>] [--yolo | --no-yolo] [-p "任务"]
   默认转发服务端官方 Codex TUI。--native 启动本机 TUI，--line 使用行式终端
-  --codex-version 显示实际选用的官方 Codex CLI 版本
+  --codex-version 显示客户端原生模式（--native、-i）选用的本机 Codex CLI 版本
+                  默认全屏模式的服务端 Codex 版本见界面标题
   -i, --image     附加客户端图片，可重复使用
   -m, --model     指定原生模式模型
   -c, --continue  继续此设备当前目录的最近会话
