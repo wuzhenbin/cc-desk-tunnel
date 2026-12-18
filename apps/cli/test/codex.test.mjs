@@ -36,6 +36,32 @@ function temporary(t) {
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 6 }));
   return root;
 }
+
+test(
+  'reports the Codex version selected from PATH or an explicit override',
+  {
+    skip: process.platform === 'win32',
+  },
+  async (t) => {
+    const root = temporary(t);
+    const onPath = join(root, 'codex');
+    const explicit = join(root, 'custom-codex');
+    writeFileSync(onPath, '#!/bin/sh\necho codex-cli 9.1.0\n', { mode: 0o700 });
+    writeFileSync(explicit, '#!/bin/sh\necho codex-cli 9.2.0\n', { mode: 0o700 });
+    const report = async (override) => {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [resolve('apps/cli/bin/codexdt.mjs'), '--codex-version'],
+        { env: { ...process.env, PATH: root, CODEXDT_CODEX_PATH: override } },
+      );
+      return stdout.trim();
+    };
+    assert.equal(await report(''), 'codex-cli 9.1.0');
+    assert.equal(await report(explicit), 'codex-cli 9.2.0');
+    await assert.rejects(report(join(root, 'missing')), /CODEXDT_CODEX_PATH/);
+  },
+);
+
 test('Codex history is scoped and survives reopening', (t) => {
   const root = temporary(t);
   const first = sessions(root, 'a', 'C:\\Work', true);
@@ -61,7 +87,9 @@ test(
     mkdirSync(cwd);
     writeFileSync(join(cwd, 'input'), '中文');
     const calls = [],
-      nativeCalls = [];
+      nativeCalls = [],
+      hostedCalls = [];
+    let testingHosted = false;
     model = createServer(async (req, res) => {
       let body = '';
       for await (const chunk of req) body += chunk;
@@ -71,32 +99,38 @@ test(
       }
       const request = JSON.parse(body);
       const native = request.tools.some((t) => t.name === 'exec_command');
-      const history = native ? nativeCalls : calls;
+      const history = testingHosted ? hostedCalls : native ? nativeCalls : calls;
       history.push(request);
       const n = history.length;
       if (n > 10) {
         res.writeHead(400).end('model failure');
         return;
       }
-      const item =
-        n % 2 === 1
-          ? {
-              type: 'function_call',
-              name: native ? 'exec_command' : 'client_shell',
-              arguments: JSON.stringify(
-                native
-                  ? { cmd: 'cat input >> native-output && grep 中文 native-output' }
+      const needsCommand = testingHosted
+        ? !request.input
+            .slice(request.input.findLastIndex((item) => item.role === 'user') + 1)
+            .some((item) => item.type === 'function_call_output')
+        : n % 2 === 1;
+      const item = needsCommand
+        ? {
+            type: 'function_call',
+            name: native ? 'exec_command' : 'client_shell',
+            arguments: JSON.stringify(
+              native
+                ? { cmd: 'cat input >> native-output && grep 中文 native-output' }
+                : testingHosted
+                  ? { command: 'cat input >> hosted-output && grep 中文 hosted-output' }
                   : { command: 'cat input >> output && grep 中文 output' },
-              ),
-              call_id: 'cmd' + n,
-              id: 'fc' + n,
-            }
-          : {
-              type: 'message',
-              role: 'assistant',
-              id: 'msg' + n,
-              content: [{ type: 'output_text', text: '完成' }],
-            };
+            ),
+            call_id: 'cmd' + n,
+            id: 'fc' + n,
+          }
+        : {
+            type: 'message',
+            role: 'assistant',
+            id: 'msg' + n,
+            content: [{ type: 'output_text', text: '完成' }],
+          };
       if (native && n === 9) {
         const tool = request.tools.find((t) => t.name?.startsWith('client_mcp_sample'));
         if (tool) {
@@ -229,6 +263,101 @@ stream_max_retries = 0
         ),
       );
     }
+    await t.test(
+      'server TUI runs without client Codex and resumes with local approval',
+      async () => {
+        testingHosted = true;
+        async function show(expected, args, prompt) {
+          const terminal = pty.spawn(
+            process.execPath,
+            [resolve('apps/cli/bin/codexdt.mjs'), ...args],
+            {
+              cwd,
+              env: {
+                ...env,
+                CODEXDT_CODEX_PATH: join(root, 'no-client-codex'),
+                TERM: 'xterm-256color',
+              },
+              cols: 110,
+              rows: 32,
+            },
+          );
+          let display = '',
+            denied = false,
+            finished = false,
+            sent = false;
+          await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => {
+              terminal.kill();
+              reject(
+                Error(
+                  `expected ${expected}, got ${hostedCalls.length}, finished ${finished}, tools ${JSON.stringify(hostedCalls.map((call) => call.tools?.map((tool) => tool.name)))}\n${display.slice(-2000)}`,
+                ),
+              );
+            }, 20000);
+            terminal.onData((chunk) => {
+              display += chunk;
+              if (chunk.includes('[6n')) terminal.write('\x1b[1;1R');
+              if (prompt && !sent && display.includes('Ask Codex to do anything')) {
+                sent = true;
+                setTimeout(() => terminal.write(prompt), 100);
+                setTimeout(() => terminal.write('\r'), 250);
+              }
+              if (!denied && display.includes('允许以当前客户端用户执行？')) {
+                denied = true;
+                terminal.write('n');
+              }
+              if (!finished && hostedCalls.length >= expected && chunk.includes('state=done')) {
+                finished = true;
+                terminal.resize(102, 33);
+                setTimeout(() => terminal.write('\x03'), 150);
+                setTimeout(() => terminal.write('\x03'), 350);
+              }
+            });
+            terminal.onExit(({ exitCode }) => {
+              clearTimeout(timeout);
+              finished && exitCode === 0 ? resolve() : reject(Error(display.slice(-2000)));
+            });
+          });
+          assert.doesNotMatch(display, /No active thread is available/);
+          return { id: display.match(/codex-[\da-f-]+/)?.[0], denied };
+        }
+        try {
+          const first = await show(2, [], '服务端终端测试');
+          assert.ok(first.id);
+          assert.equal(readFileSync(join(cwd, 'hosted-output'), 'utf8'), '中文');
+          await server.close();
+          await start();
+          const resumed = await show(4, ['-c', '--no-yolo', '续聊并拒绝命令']);
+          assert.equal(resumed.id, first.id);
+          assert.equal(resumed.denied, true);
+          assert.ok(hostedCalls.some((call) => /User denied/.test(JSON.stringify(call.input))));
+          const script = await promisify(execFile)(
+            process.execPath,
+            [resolve('apps/cli/bin/codexdt.mjs'), '-c', '--no-yolo', '-p', '脚本续聊'],
+            {
+              cwd,
+              env: { ...env, CODEXDT_CODEX_PATH: join(root, 'no-client-codex') },
+              timeout: 15000,
+            },
+          );
+          assert.equal(script.stdout.trim(), '完成');
+          assert.ok(script.stderr.includes(first.id));
+          assert.equal(readFileSync(join(cwd, 'hosted-output'), 'utf8'), '中文');
+          assert.ok(!existsSync(join(root, 'server', 'codex', 'empty', 'hosted-output')));
+          for (const request of hostedCalls) {
+            assert.ok(request.tools.some((tool) => tool.name === 'client_shell'));
+            assert.ok(
+              !request.tools.some((tool) =>
+                ['shell', 'exec_command', 'apply_patch', 'view_image'].includes(tool.name),
+              ),
+            );
+          }
+        } finally {
+          testingHosted = false;
+        }
+      },
+    );
     await t.test('official remote exec → TUI → exec with the same project and thread', async () => {
       const clientHome = join(root, 'native-home');
       mkdirSync(clientHome);
@@ -243,7 +372,7 @@ stream_max_retries = 0
       const prefix = process.env.TEST_CODEXDT_BIN ? [] : [resolve('apps/cli/bin/codexdt.mjs')];
       if (process.env.TEST_CODEXDT_BIN) delete nativeEnv.CODEXDT_CODEX_PATH;
       const script = (...args) =>
-        promisify(execFile)(binary, [...prefix, ...args, '-p', '客户端测试'], {
+        promisify(execFile)(binary, [...prefix, '--native', ...args, '-p', '客户端测试'], {
           cwd,
           env: nativeEnv,
           timeout: 20000,
@@ -255,7 +384,7 @@ stream_max_retries = 0
       assert.equal(readFileSync(join(cwd, 'native-output'), 'utf8'), '中文');
       await server.close();
       await start();
-      const tui = pty.spawn(binary, [...prefix, '-c'], {
+      const tui = pty.spawn(binary, [...prefix, '--native', '-c'], {
         cwd,
         env: nativeEnv,
         cols: 110,
@@ -290,6 +419,7 @@ stream_max_retries = 0
         });
       });
       assert.ok(display.includes(sessionId));
+      assert.doesNotMatch(display, /No active thread is available/);
       assert.match(JSON.stringify(nativeCalls[2].input), /继续测试/);
       assert.equal(readFileSync(join(cwd, 'native-output'), 'utf8'), '中文中文');
       assert.equal((await script('-r', sessionId)).stdout.trim(), '完成');

@@ -1,4 +1,6 @@
-import { localCodex, nativeChat } from './codex-native.mjs';
+import { localCodex } from './codex-command.mjs';
+import { nativeChat } from './codex-native.mjs';
+import { hostedChat } from './codex-terminal.mjs';
 import { MAX_FRAME_BYTES } from '@cc-desk-tunnel/protocol';
 import { on } from 'node:events';
 import { createInterface } from 'node:readline/promises';
@@ -12,7 +14,8 @@ import { execute } from './codex-shell.mjs';
 
 const help = `codexdt login [隧道登录参数]
 codexdt [-c | -r <Codex 隧道会话 ID>] [--server <服务名>] [--yolo | --no-yolo] [-p "任务"]
-  默认启动本机官方 Codex TUI。--line 使用内置行式终端
+  默认转发服务端官方 Codex TUI。--native 启动本机 TUI，--line 使用行式终端
+  --codex-version 显示实际选用的官方 Codex CLI 版本
   -i, --image     附加客户端图片，可重复使用
   -m, --model     指定原生模式模型
   -c, --continue  继续此设备当前目录的最近会话
@@ -21,7 +24,7 @@ codexdt [-c | -r <Codex 隧道会话 ID>] [--server <服务名>] [--yolo | --no-
   --yolo, --dangerously-skip-permissions, --dangerously-bypass-approvals-and-sandbox
                   默认开启。允许命令以客户端用户身份执行，无沙箱，无需审批
   --no-yolo, --permission-mode default
-                  原生模式使用只读沙箱并按需审批，行式模式逐条审批
+                  默认和行式模式逐条确认，--native 使用只读沙箱并按需审批
   /exit 或 Ctrl+C 退出`;
 const clean = (s) =>
   String(s).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/gu, '�');
@@ -33,6 +36,7 @@ export function parseCodex(args) {
     allowPositionals: true,
     options: {
       line: { type: 'boolean' },
+      native: { type: 'boolean' },
       image: { type: 'string', short: 'i', multiple: true },
       model: { type: 'string', short: 'm' },
       continue: { type: 'boolean', short: 'c' },
@@ -48,6 +52,7 @@ export function parseCodex(args) {
     },
   });
   if (v.continue && v.resume !== undefined) throw Error('-c 与 -r 不能同时使用');
+  if (v.line && v.native) throw Error('--line 与 --native 不能同时使用');
   if (v.resume !== undefined && !v.resume.trim()) throw Error('缺少会话 ID');
   if (!v.print && positionals.length) v.prompt = positionals.join(' ');
   v.print = v.print ? positionals.join(' ').trim() : undefined;
@@ -97,6 +102,7 @@ async function chat(service, v) {
       cwd: process.cwd(),
       windows: process.platform === 'win32',
       resume: v.continue ? 'latest' : v.resume,
+      ...(service.codexTerminal ? { model: v.model } : {}),
     });
     for await (const [m] of messages) {
       if (m.type !== 'codex') continue;
@@ -158,6 +164,12 @@ export async function codexMain(args) {
       console.log('codexdt ' + version);
       return 0;
     }
+    if (args[0] === '--codex-version') {
+      const codex = localCodex();
+      if (!codex) throw Error('本机未安装 Codex CLI');
+      console.log('codex-cli ' + codex.version);
+      return 0;
+    }
     const values = parseCodex(args);
     if (!values.print && (!process.stdin.isTTY || !process.stderr.isTTY))
       throw Error('请在终端中运行或使用 -p "任务"');
@@ -165,14 +177,31 @@ export async function codexMain(args) {
     useLanguage(config.language);
     const service = await signIn(config, values, true, false);
     try {
-      if (!values.line && service.codex === 2) {
-        const command = localCodex();
-        if (command) return await nativeChat(service, values, command);
+      if (
+        !values.line &&
+        !values.native &&
+        !values.image &&
+        service.codexTerminal &&
+        !values.print
+      ) {
+        if (!process.stdout.isTTY) throw Error('全屏模式需要终端，请使用 --line 或 -p');
+        return await hostedChat(service, values);
+      }
+      if (
+        !values.line &&
+        (values.native || values.image || !service.codexTerminal) &&
+        service.codex === 2
+      ) {
+        const codex = localCodex();
+        if (codex) return await nativeChat(service, values, codex.command);
+        if (values.native || values.image) throw Error('此模式需要客户端安装 Codex CLI');
         console.error('本机未安装 Codex CLI，使用行式模式。');
       }
       if (values.prompt) throw Error('行式模式请使用 -p "任务"');
       if (values.image) throw Error('-i 需要原生 Codex 模式');
-      if (values.model) throw Error('-m 需要原生 Codex 模式');
+      if (values.native) throw Error('当前服务端不支持原生 Codex 模式');
+      if (values.model && !service.codexTerminal)
+        throw Error('-m 需要更新服务端或使用原生 Codex 模式');
       return await chat(service, values);
     } finally {
       await service.close();

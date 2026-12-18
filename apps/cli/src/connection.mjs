@@ -129,6 +129,7 @@ export class Service extends EventEmitter {
           this.identity = message.identity;
           // A simulated service makes no model requests and counts none.
           this.codex = message.codex;
+          this.codexTerminal = message.codexTerminal;
           this.adapter = message.adapter;
           resolve();
         } else if (message.type === 'connection.error') {

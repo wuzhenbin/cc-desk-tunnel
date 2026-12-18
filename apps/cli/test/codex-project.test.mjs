@@ -7,6 +7,8 @@ import {
   historyPage,
   preferenceWrite,
   editableSettings,
+  clientPlatform,
+  windowsConfigResponse,
 } from '../../server/src/codex-capabilities.ts';
 
 function temporary(t) {
@@ -99,40 +101,51 @@ test(
   },
 );
 
-test(
-  'native gateway reads real server skills, hooks and MCP and only writes allowed settings',
-  { skip: !process.env.TEST_CODEX_CLI, timeout: 20000 },
-  async (t) => {
-    const { spawn } = await import('node:child_process');
-    const { once, EventEmitter } = await import('node:events');
-    const { createInterface } = await import('node:readline');
-    const { WebSocket } = await import('ws');
-    const { packets, receiver } = await import('@cc-desk-tunnel/protocol');
-    const { nativeCodex } = await import('../../server/src/codex-native.ts');
-    const { sessions } = await import('../../server/src/codex.ts');
-    let exec, ws;
-    const socket = new EventEmitter();
-    t.after(() => {
-      socket.emit('close');
-      ws?.terminate();
-      exec?.kill();
-    });
-    const server = temporary(t),
-      cwd = temporary(t);
-    const dir = join(server, 'skills', 'remote-test');
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, 'SKILL.md'),
-      '---\nname: remote-test\ndescription: service skill\n---\nserver skill',
-    );
-    writeFileSync(
-      join(server, 'hooks.json'),
-      JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'true' }] }] } }),
-    );
-    writeFileSync(join(server, 'input'), 'server-only');
-    writeFileSync(
-      join(server, 'config.toml'),
-      `model_provider="mock"
+for (const windows of [false, true])
+  test(
+    `native gateway skills, hooks, MCP and settings for ${windows ? 'Windows' : 'POSIX'} clients`,
+    { skip: !process.env.TEST_CODEX_CLI, timeout: 20000 },
+    async (t) => {
+      const { spawn } = await import('node:child_process');
+      const { once, EventEmitter } = await import('node:events');
+      const { createInterface } = await import('node:readline');
+      const { WebSocket } = await import('ws');
+      const { packets, receiver } = await import('@cc-desk-tunnel/protocol');
+      const { nativeCodex } = await import('../../server/src/codex-native.ts');
+      const { sessions } = await import('../../server/src/codex.ts');
+      let exec, ws;
+      const socket = new EventEmitter();
+      t.after(() => {
+        socket.emit('close');
+        ws?.terminate();
+        exec?.kill();
+      });
+      const server = temporary(t),
+        cwd = temporary(t);
+      const dir = join(server, 'skills', 'remote-test');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        '---\nname: remote-test\ndescription: service skill\n---\nserver skill',
+      );
+      mkdirSync(join(dir, 'agents'));
+      mkdirSync(join(dir, 'assets'));
+      writeFileSync(
+        join(dir, 'assets', 'icon.png'),
+        readFileSync('apps/desktop/public/assets/icon-192.png'),
+      );
+      writeFileSync(
+        join(dir, 'agents', 'openai.yaml'),
+        'interface:\n  display_name: Remote Test\n  icon_small: ./assets/icon.png\n  icon_large: ./assets/icon.png\n',
+      );
+      writeFileSync(
+        join(server, 'hooks.json'),
+        JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'true' }] }] } }),
+      );
+      writeFileSync(join(server, 'input'), 'server-only');
+      writeFileSync(
+        join(server, 'config.toml'),
+        `model_provider="mock"
 [model_providers.mock]
 name="mock"
 base_url="http://127.0.0.1:1/v1"
@@ -141,109 +154,130 @@ wire_api="responses"
 command=${JSON.stringify(process.execPath)}
 args=${JSON.stringify([join(process.cwd(), 'apps/cli/test/fixtures/codex-mcp.mjs'), join(server, 'input')])}
 `,
-    );
-    const executable = join(server, 'run');
-    writeFileSync(
-      executable,
-      '#!/bin/sh\nexport HOME="$(dirname "$0")" CODEX_HOME="$(dirname "$0")"\nexec "$TEST_CODEX_CLI" "$@"\n',
-      { mode: 0o700 },
-    );
-    const token = 'b'.repeat(48);
-    writeFileSync(join(cwd, 'token'), token, { mode: 0o600 });
-    exec = spawn(
-      process.env.TEST_CODEX_CLI,
-      [
-        'exec-server',
-        '--listen',
-        'ws://127.0.0.1:0',
-        '--ws-auth',
-        'capability-token',
-        '--ws-token-file',
-        join(cwd, 'token'),
-      ],
-      { cwd, env: { ...process.env, HOME: cwd, CODEX_HOME: cwd } },
-    );
-    const [url] = await once(createInterface({ input: exec.stdout }), 'line');
-    ws = new WebSocket(url, { headers: { Authorization: 'Bearer ' + token } });
-    await once(ws, 'open');
-    const pending = new Map();
-    const store = sessions(server, 'device', cwd, false);
-    let id = 0;
-    const ready = Promise.withResolvers();
-    const receive = receiver((lane, bytes, binary) => {
-      if (lane === 'executor') return ws.send(bytes, { binary });
-      const message = JSON.parse(bytes);
-      const waiter = pending.get(message.id);
-      if (!waiter) return;
-      pending.delete(message.id);
-      if (message.error) waiter.reject(Error(message.error.message));
-      else waiter.resolve(message.result);
-    });
-    const gateway = nativeCodex({
-      root: server,
-      start: { cwd, windows: false, yolo: true },
-      store,
-      session: store.select(),
-      active: new Set(),
-      executable,
-      socket,
-      send(action, data) {
-        if (action === 'native') ready.resolve();
-        if (action === 'packet') receive(data);
-        if (action === 'error') for (const req of pending.values()) req.reject(Error(data.message));
-      },
-    });
-    ws.on('message', (data, binary) => {
-      for (const packet of packets('executor', data, binary))
-        gateway({ action: 'packet', ...packet });
-    });
-    function rpc(method, params = {}) {
-      const waiter = Promise.withResolvers();
-      pending.set(++id, waiter);
-      for (const packet of packets('rpc', Buffer.from(JSON.stringify({ method, params, id }))))
-        gateway({ action: 'packet', ...packet });
-      return waiter.promise;
-    }
-    await ready.promise;
-    await rpc('initialize');
-    const skills = await rpc('skills/list');
-    assert.ok(skills.data[0].skills.some((s) => s.name === 'remote-test'));
-    const hooks = await rpc('hooks/list');
-    assert.ok(hooks.data[0].hooks.some((h) => h.command === 'true'));
-    assert.ok((await rpc('mcpServerStatus/list')).data.some((s) => s.name === 'remote_test'));
-    assert.ok(Array.isArray((await rpc('plugin/installed')).marketplaces));
-    await rpc('config/value/write', {
-      keyPath: 'model_reasoning_effort',
-      value: 'high',
-      mergeStrategy: 'replace',
-    });
-    assert.equal((await rpc('config/read')).config.model_reasoning_effort, 'high');
-    await assert.rejects(
-      rpc('config/value/write', {
-        keyPath: 'model',
-        filePath: join(cwd, 'bad'),
-        value: 'bad',
+      );
+      const executable = join(server, 'run');
+      writeFileSync(
+        executable,
+        '#!/bin/sh\nexport HOME="$(dirname "$0")" CODEX_HOME="$(dirname "$0")"\nexec "$TEST_CODEX_CLI" "$@"\n',
+        { mode: 0o700 },
+      );
+      const token = 'b'.repeat(48);
+      writeFileSync(join(cwd, 'token'), token, { mode: 0o600 });
+      exec = spawn(
+        process.env.TEST_CODEX_CLI,
+        [
+          'exec-server',
+          '--listen',
+          'ws://127.0.0.1:0',
+          '--ws-auth',
+          'capability-token',
+          '--ws-token-file',
+          join(cwd, 'token'),
+        ],
+        { cwd, env: { ...process.env, HOME: cwd, CODEX_HOME: cwd } },
+      );
+      const [url] = await once(createInterface({ input: exec.stdout }), 'line');
+      ws = new WebSocket(url, { headers: { Authorization: 'Bearer ' + token } });
+      await once(ws, 'open');
+      const pending = new Map();
+      const project = windows ? String.raw`C:\work\project` : cwd;
+      const store = sessions(server, 'device', project, windows);
+      let id = 0;
+      const ready = Promise.withResolvers();
+      const receive = receiver((lane, bytes, binary) => {
+        if (lane === 'executor') return ws.send(bytes, { binary });
+        const message = JSON.parse(bytes);
+        const waiter = pending.get(message.id);
+        if (!waiter) return;
+        pending.delete(message.id);
+        if (message.error) waiter.reject(Error(message.error.message));
+        else waiter.resolve(message.result);
+      });
+      const gateway = nativeCodex({
+        root: server,
+        start: { cwd: project, windows, yolo: true },
+        store,
+        session: store.select(),
+        active: new Set(),
+        executable,
+        socket,
+        send(action, data) {
+          if (action === 'native') ready.resolve();
+          if (action === 'packet') receive(data);
+          if (action === 'error')
+            for (const req of pending.values()) req.reject(Error(data.message));
+        },
+      });
+      ws.on('message', (data, binary) => {
+        for (const packet of packets('executor', data, binary))
+          gateway({ action: 'packet', ...packet });
+      });
+      function rpc(method, params = {}) {
+        const waiter = Promise.withResolvers();
+        pending.set(++id, waiter);
+        for (const packet of packets('rpc', Buffer.from(JSON.stringify({ method, params, id }))))
+          gateway({ action: 'packet', ...packet });
+        return waiter.promise;
+      }
+      await ready.promise;
+      assert.equal((await rpc('initialize')).platformFamily, windows ? 'windows' : 'unix');
+      const [row] = (await rpc('skills/list')).data;
+      assert.equal(row.cwd, project);
+      const remote = row.skills.find((s) => s.name === 'remote-test');
+      assert.equal(remote.interface.displayName, 'Remote Test');
+      for (const icon of ['iconSmall', 'iconLarge']) {
+        if (windows) assert.equal(remote.interface[icon], undefined);
+        else assert.ok(remote.interface[icon].endsWith('/assets/icon.png'));
+      }
+      assert.ok(remote.path.endsWith('/remote-test/SKILL.md'));
+      const hooks = await rpc('hooks/list');
+      assert.ok(hooks.data[0].hooks.some((h) => h.command === 'true'));
+      assert.ok((await rpc('mcpServerStatus/list')).data.some((s) => s.name === 'remote_test'));
+      assert.ok(Array.isArray((await rpc('plugin/installed')).marketplaces));
+      const single = await rpc('config/value/write', {
+        keyPath: 'model_reasoning_effort',
+        value: 'high',
         mergeStrategy: 'replace',
-      }),
-    );
-    await assert.rejects(rpc('thread/resume', { threadId: 'unknown' }));
-    const { thread } = await rpc('thread/start');
-    assert.equal(thread.environments[0].cwd, cwd);
-    assert.ok((await rpc('hooks/list', { threadId: thread.id })).data.length > 0);
-    await rpc('thread/settings/update', {
-      threadId: thread.id,
-      approvalPolicy: 'on-request',
-      sandboxPolicy: { type: 'readOnly', networkAccess: false },
-    });
-    const result = await rpc('mcpServer/tool/call', {
-      threadId: thread.id,
-      server: 'remote_test',
-      tool: 'sample',
-      arguments: {},
-    });
-    assert.equal(result.content[0].text, 'client-mcp-server-only');
-  },
-);
+      });
+      const batch = await rpc('config/batchWrite', {
+        edits: [{ keyPath: 'model', value: 'gpt-5', mergeStrategy: 'replace' }],
+      });
+      const { config } = await rpc('config/read');
+      assert.equal(config.model_reasoning_effort, 'high');
+      assert.equal(config.model, 'gpt-5');
+      assert.match(readFileSync(join(server, 'config.toml'), 'utf8'), /model\s*=\s*"gpt-5"/);
+      for (const saved of [single, batch]) {
+        assert.equal(saved.status, 'ok');
+        assert.ok(saved.version);
+        if (windows) assert.equal(saved.filePath, String.raw`C:\codexdt-server\config.toml`);
+        else assert.ok(saved.filePath.endsWith('/config.toml'));
+      }
+      await assert.rejects(
+        rpc('config/value/write', {
+          keyPath: 'model',
+          filePath: join(cwd, 'bad'),
+          value: 'bad',
+          mergeStrategy: 'replace',
+        }),
+      );
+      await assert.rejects(rpc('thread/resume', { threadId: 'unknown' }));
+      const { thread } = await rpc('thread/start');
+      assert.equal(thread.environments[0].cwd, project);
+      assert.ok((await rpc('hooks/list', { threadId: thread.id })).data.length > 0);
+      await rpc('thread/settings/update', {
+        threadId: thread.id,
+        approvalPolicy: 'on-request',
+        sandboxPolicy: { type: 'readOnly', networkAccess: false },
+      });
+      const result = await rpc('mcpServer/tool/call', {
+        threadId: thread.id,
+        server: 'remote_test',
+        tool: 'sample',
+        arguments: {},
+      });
+      assert.equal(result.content[0].text, 'client-mcp-server-only');
+    },
+  );
 
 test(
   'switching from full access to read only asks before a client MCP invocation',
@@ -297,3 +331,38 @@ test(
     assert.match(sent.at(-1).result.contentItems[0].text, /未授权/);
   },
 );
+
+test('remote TUI receives Windows path syntax for a Windows project on a Mac server', () => {
+  const host = { platformFamily: 'unix', platformOs: 'macos', codexHome: '/srv/codex' };
+  assert.deepEqual(clientPlatform(host, true), {
+    platformFamily: 'windows',
+    platformOs: 'windows',
+    codexHome: '/srv/codex',
+  });
+  assert.equal(clientPlatform(host, false), host);
+  assert.equal(host.platformFamily, 'unix');
+});
+
+test('Windows config response keeps override warnings and maps nested paths', () => {
+  for (const name of [
+    { type: 'user', file: '/srv/config.toml' },
+    { type: 'project', dotCodexFolder: '/work/.codex' },
+  ]) {
+    const result = {
+      status: 'okOverridden',
+      filePath: '/home/test/config.toml',
+      overriddenMetadata: { message: 'overridden', overridingLayer: { name } },
+    };
+    windowsConfigResponse(result);
+    assert.equal(result.status, 'okOverridden');
+    assert.equal(result.overriddenMetadata.message, 'overridden');
+    assert.ok((name.file ?? name.dotCodexFolder).startsWith('C:\\codexdt-server\\override\\'));
+    assert.equal(
+      preferenceWrite('config/batchWrite', {
+        filePath: result.filePath,
+        edits: [{ keyPath: 'model', value: 'gpt-5' }],
+      }),
+      undefined,
+    );
+  }
+});

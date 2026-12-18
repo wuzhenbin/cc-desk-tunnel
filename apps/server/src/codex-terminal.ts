@@ -1,0 +1,111 @@
+import { randomBytes } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import { join } from 'node:path';
+import { WebSocket, WebSocketServer } from 'ws';
+import { codexRequest } from '@cc-desk-tunnel/protocol';
+import type { z } from 'zod';
+import { definedEnvironment, NativeTerminal } from './native-terminal.ts';
+import { nativeCodex } from './codex-native.ts';
+
+type Options = Omit<Parameters<typeof nativeCodex>[0], 'terminal' | 'start'> & {
+  start: Extract<z.infer<typeof codexRequest>, { action: 'terminal' }>;
+};
+
+export function hostedCodex(options: Options) {
+  const { executable, root, send, session, socket, start } = options;
+  const token = randomBytes(32).toString('hex');
+  const bridge = new WebSocketServer({
+    host: '127.0.0.1',
+    port: 0,
+    verifyClient: ({ req }: { req: IncomingMessage }) =>
+      !req.headers.origin && req.headers.authorization === 'Bearer ' + token,
+  });
+  let terminal: NativeTerminal | undefined;
+  let ui: WebSocket | undefined;
+  let closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    socket.off('close', close);
+    ui?.terminate();
+    bridge.close();
+    void terminal?.close();
+    gateway.close();
+  }
+  const gateway = nativeCodex({
+    ...options,
+    terminal: {
+      reply: (message) => {
+        if (ui?.readyState === WebSocket.OPEN) ui.send(JSON.stringify(message));
+      },
+      stopped: close,
+    },
+  });
+  const fail = (error: Error) => gateway.close(error.message);
+  socket.once('close', close);
+  bridge.on('error', fail);
+  bridge.on('connection', (ws) => {
+    if (closed || ui) return ws.terminate();
+    ui = ws;
+    ws.on('error', fail);
+    ws.on('message', (raw, binary) => {
+      if (closed || binary) return;
+      try {
+        gateway.fromTerminal(JSON.parse(raw.toString()));
+      } catch (e) {
+        fail(e as Error);
+      }
+    });
+  });
+  bridge.once('listening', () => {
+    const address = bridge.address();
+    if (closed || !address || typeof address === 'string') return;
+    const args = [
+      '--remote',
+      'ws://127.0.0.1:' + address.port,
+      '--remote-auth-token-env',
+      'CODEXDT_TERMINAL_TOKEN',
+    ];
+    if (start.model) args.push('-m', start.model);
+    if (session.thread) args.push('resume', session.thread);
+    if (start.prompt) args.push('--', start.prompt);
+    try {
+      terminal = new NativeTerminal(
+        executable,
+        args,
+        {
+          cwd: join(root, 'codex', 'empty'),
+          cols: start.cols,
+          rows: start.rows,
+          env: {
+            ...definedEnvironment(process.env),
+            TERM: 'xterm-256color',
+            CODEXDT_TERMINAL_TOKEN: token,
+          },
+        },
+        (text, bytes) => send('screen', { text, bytes }),
+        (code) => {
+          if (closed) return;
+          send('exit', { code });
+          close();
+        },
+      );
+      send('ready', { id: session.id });
+    } catch (e) {
+      fail(e as Error);
+    }
+  });
+  return (raw: unknown) => {
+    if (closed) return;
+    try {
+      const message = codexRequest.parse(raw);
+      if (message.action === 'input' && terminal) terminal.write(message.text);
+      else if (message.action === 'resize' && terminal) terminal.resize(message.cols, message.rows);
+      else if (message.action === 'ack' && terminal) terminal.acknowledge(message.bytes);
+      else if (message.action === 'result') gateway(raw);
+      else throw Error('无效的 Codex 终端消息');
+    } catch (e) {
+      fail(e as Error);
+    }
+  };
+}

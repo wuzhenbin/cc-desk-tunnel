@@ -3,18 +3,30 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, existsSync, readFileSync, copyFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { localCodex } from '../apps/cli/src/codex-command.mjs';
 
-// The app-server / executor protocol is experimental. Pin the pair shipped to
-// our two target clients. Other systems can use a Codex on PATH.
-const version = '0.175.0';
-const integrity = {
-  'win32-x64':
-    'm5YCGmkfS6hGCmeuibojoIjSPfpklLeiCsp3JVXtq4+dshlMAc1cX+jJ1SNVet5hSCNvO1/GantvXjbJazZJPQ==',
-  'darwin-arm64':
-    '+v4q0Nr+JAyyqrJGOcQGmJ64Tqcg7FK7bw2XnMNQQ6AGRxwaMUuXi4p9HUjfuC9C31ddnGrfVuiYftQq/QEQ1g==',
-};
+const registry = 'https://registry.npmjs.org';
+const metadataUrl = `${registry}/@openai%2fcodex`;
+
+async function metadata(tag) {
+  const response = await fetch(`${metadataUrl}/${encodeURIComponent(tag)}`);
+  if (!response.ok) throw Error(`Codex npm metadata for ${tag}: HTTP ${response.status}`);
+  return response.json();
+}
+
 export async function stageRuntime(stage, system) {
-  if (!integrity[system]) return;
+  if (!['win32-x64', 'darwin-arm64'].includes(system)) return;
+  const version =
+    process.env.CODEXDT_RUNTIME_VERSION ??
+    localCodex()?.version ??
+    (await metadata('latest')).version;
+  if (!/^\d+\.\d+\.\d+(?:-[\da-z]+(?:[.-][\da-z]+)*)?$/i.test(version))
+    throw Error(`Invalid Codex runtime version: ${version}`);
+  const variant = `${version}-${system}`;
+  const release = await metadata(variant);
+  const integrity = release.dist?.integrity;
+  if (release.version !== variant || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(integrity ?? ''))
+    throw Error(`Missing Codex npm SHA-512 integrity for ${variant}`);
   const root = fileURLToPath(new URL('../', import.meta.url));
   const cache = join(root, '.local', 'codex-runtime');
   const archive = join(cache, 'openai-codex-' + version + '-' + system + '.tgz');
@@ -23,12 +35,10 @@ export async function stageRuntime(stage, system) {
   mkdirSync(target, { recursive: true });
   const response = existsSync(archive)
     ? null
-    : await fetch(
-        'https://registry.npmjs.org/@openai/codex/-/codex-' + version + '-' + system + '.tgz',
-      );
+    : await fetch(`${registry}/@openai/codex/-/codex-${variant}.tgz`);
   if (response && !response.ok) throw Error('Codex runtime download failed: ' + response.status);
   const bytes = response ? Buffer.from(await response.arrayBuffer()) : readFileSync(archive);
-  if (createHash('sha512').update(bytes).digest('base64') !== integrity[system])
+  if ('sha512-' + createHash('sha512').update(bytes).digest('base64') !== integrity)
     throw Error('Invalid Codex runtime checksum');
   if (response) writeFileSync(archive, bytes);
   execFileSync('tar', ['-xzf', archive, '-C', target, '--strip-components=3', 'package/vendor']);

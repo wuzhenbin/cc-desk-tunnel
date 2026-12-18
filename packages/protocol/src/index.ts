@@ -1483,6 +1483,7 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('ready'),
     codex: z.union([z.literal(1), z.literal(2)]).optional(),
+    codexTerminal: z.literal(true).optional(),
     protocolVersion: z.literal(PROTOCOL_VERSION),
     connectionId: id,
     adapter: z.enum(['simulation', 'claude-code']),

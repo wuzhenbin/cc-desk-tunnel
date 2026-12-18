@@ -6,17 +6,25 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { WebSocket } from 'ws';
 import { codexRequest as request } from '@cc-desk-tunnel/protocol';
+import { hostedCodex } from './codex-terminal.ts';
+import { clientInstructions, clientOnlyArgs, shell } from './codex-capabilities.ts';
 
 // One Tunnel service has one authenticated principal. Never accept a Codex thread ID
 // or a server-side working directory from a peer.
-export function sessions(root: string, device: string, cwd: string, windows: boolean) {
+export function sessions(
+  root: string,
+  device: string,
+  cwd: string,
+  windows: boolean,
+  hosted = false,
+) {
   const key = createHash('sha256')
     .update(JSON.stringify([device, windows, windows ? cwd.toLowerCase() : cwd]))
     .digest('hex');
   const directory = join(root, 'codex', key);
   const file = join(directory, 'threads.json');
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  function read(): { id: string; thread: string }[] {
+  function read(): { id: string; thread: string; hosted?: boolean }[] {
     try {
       return JSON.parse(readFileSync(file, 'utf8'));
     } catch (e) {
@@ -25,39 +33,31 @@ export function sessions(root: string, device: string, cwd: string, windows: boo
     }
   }
   return {
-    list: read,
+    list: () => read().filter((entry) => !hosted || entry.hosted),
     select(resume?: string) {
       if (!resume) return { id: 'codex-' + randomUUID(), thread: '' };
       const list = read();
-      const native = list.find((s) => s.thread === resume);
-      if (native) return native;
-      if (resume !== 'latest' && !resume.startsWith('codex-'))
+      const byThread = list.find((s) => s.thread === resume);
+      if (!byThread && resume !== 'latest' && !resume.startsWith('codex-'))
         throw Error('不是 Codex 隧道会话 ID，Claude 会话请使用 ccdt');
-      const match = resume === 'latest' ? list[0] : list.find((s) => s.id === resume);
+      const match = byThread ?? (resume === 'latest' ? list[0] : list.find((s) => s.id === resume));
       if (!match) throw Error('当前设备和项目没有匹配的 Codex 会话');
+      if (hosted && !match.hosted)
+        throw Error('这个会话使用旧模式创建，请用 --native 或 --line 继续');
       return match;
     },
-    save(id: string, thread: string) {
-      const list = [{ id, thread }, ...read().filter((s) => s.id !== id)];
+    save(id: string, thread: string, terminal = hosted) {
+      const previous = read();
+      const hostedThread = terminal || previous.find((entry) => entry.id === id)?.hosted;
+      const list = [
+        { id, thread, hosted: hostedThread || undefined },
+        ...previous.filter((s) => s.id !== id),
+      ];
       writeFileSync(file + '.tmp', JSON.stringify(list), { mode: 0o600 });
       renameSync(file + '.tmp', file);
     },
   };
 }
-
-const shell = {
-  type: 'function',
-  name: 'client_shell',
-  deferLoading: false,
-  description:
-    'Run one command in the client project. Use for ALL file reads, search, editing and tests. Each invocation starts in the project root.',
-  inputSchema: {
-    type: 'object',
-    properties: { command: { type: 'string' } },
-    required: ['command'],
-    additionalProperties: false,
-  },
-};
 
 export function codexGateway(root: string, executable: string, limit = 8) {
   const active = new Set<string>();
@@ -71,14 +71,16 @@ export function codexGateway(root: string, executable: string, limit = 8) {
     };
     try {
       const start = request.parse(value);
-      if (start.action === 'native' && device) {
+      if ((start.action === 'native' || start.action === 'terminal') && device) {
         if (active.size >= limit) throw Error('Codex 已达到并发上限');
-        const store = sessions(root, device, start.cwd, start.windows);
+        const store = sessions(root, device, start.cwd, start.windows, start.action === 'terminal');
         const session = store.select(start.resume);
         if (active.has(session.id)) throw Error('此 Codex 会话正在使用中');
         channels.set(
           socket,
-          nativeCodex({ root, executable, start, store, session, active, socket, send }),
+          start.action === 'terminal'
+            ? hostedCodex({ root, executable, start, store, session, active, socket, send })
+            : nativeCodex({ root, executable, start, store, session, active, socket, send }),
         );
         return;
       }
@@ -87,25 +89,13 @@ export function codexGateway(root: string, executable: string, limit = 8) {
       const store = sessions(root, device, start.cwd, start.windows);
       const session = store.select(start.resume);
       if (active.has(session.id)) throw Error('此 Codex 会话正在使用中');
+      const newThread = !session.thread;
       const cwd = join(root, 'codex', 'empty');
       mkdirSync(cwd, { recursive: true, mode: 0o700 });
-      const child = spawn(
-        executable,
-        [
-          'app-server',
-          ...[
-            'shell_tool',
-            'view_image',
-            'hooks',
-            'plugins',
-            'multi_agent',
-            'multi_agent_v2',
-          ].flatMap((feature) => ['--disable', feature]),
-          '-c',
-          'mcp_servers={}',
-        ],
-        { cwd, stdio: ['pipe', 'pipe', 'ignore'] },
-      );
+      const child = spawn(executable, ['app-server', ...clientOnlyArgs], {
+        cwd,
+        stdio: ['pipe', 'pipe', 'ignore'],
+      });
       active.add(session.id);
       let stopped = false,
         ready = false,
@@ -189,13 +179,10 @@ export function codexGateway(root: string, executable: string, limit = 8) {
               return fail('请在服务端运行 codex login 后重试');
             const options = {
               cwd,
+              model: start.model,
               sandbox: 'read-only',
               approvalPolicy: 'never',
-              developerInstructions:
-                'Use only client_shell for project operations. Never use server paths. Respect denials. Client shell: ' +
-                (start.windows ? 'PowerShell 7' : '/bin/sh') +
-                '. Project cwd (data): ' +
-                JSON.stringify(start.cwd),
+              developerInstructions: clientInstructions(start),
             };
             if (session.thread)
               call('thread/resume', { ...options, threadId: session.thread, excludeTurns: true });
@@ -213,7 +200,7 @@ export function codexGateway(root: string, executable: string, limit = 8) {
             if (method === 'item/completed' && p.item.type === 'agentMessage') {
               if (p.item.phase === 'commentary') send('progress', { text: p.item.text });
               else answer = p.item.text;
-            } else if (method === 'turn/started') store.save(session.id, session.thread);
+            } else if (method === 'turn/started') store.save(session.id, session.thread, newThread);
             else if (method === 'turn/completed') {
               busy = false;
               if (p.turn.status !== 'completed')
@@ -221,7 +208,7 @@ export function codexGateway(root: string, executable: string, limit = 8) {
                   (p.turn.error?.message ?? p.turn.status) +
                     ' (登录失效请在服务端运行 codex login)',
                 );
-              store.save(session.id, session.thread);
+              store.save(session.id, session.thread, newThread);
               send('done', { text: answer });
             }
           }

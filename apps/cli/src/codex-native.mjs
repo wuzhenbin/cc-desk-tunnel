@@ -1,5 +1,5 @@
 import { projectBridge } from './codex-project.mjs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
@@ -7,38 +7,6 @@ import { join, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { WebSocket, WebSocketServer } from 'ws';
 import { packets, receiver } from '@cc-desk-tunnel/protocol';
-
-export function localCodex() {
-  const explicit = process.env.CODEXDT_CODEX_PATH;
-  const bundled = fileURLToPath(
-    new URL(
-      './vendor/codex/bin/' + (process.platform === 'win32' ? 'codex.exe' : 'codex'),
-      import.meta.url,
-    ),
-  );
-  if (!explicit && existsSync(bundled)) return [bundled];
-  if (process.platform === 'win32' && !explicit) {
-    // npm's codex.cmd cannot be spawned without cmd.exe. Use its JS entry
-    // directly to preserve arbitrary prompt characters.
-    const paths =
-      spawnSync('where.exe', ['codex'], { encoding: 'utf8', windowsHide: true }).stdout ?? '';
-    for (const path of paths.trim().split(/\r?\n/).filter(Boolean)) {
-      if (/\.exe$/i.test(path)) return [path];
-      const js = join(dirname(path), 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-      if (existsSync(js)) return [process.execPath, js];
-    }
-    return;
-  }
-  const path = explicit || 'codex';
-  const result = spawnSync(path, ['--version'], {
-    encoding: 'utf8',
-    timeout: 5000,
-    windowsHide: true,
-  });
-  if (!explicit && result.error?.code === 'ENOENT') return;
-  if (result.status !== 0) throw Error('无法启动本机 Codex CLI，请检查 CODEXDT_CODEX_PATH');
-  return [path];
-}
 
 export function nativeChat(service, v, [file, ...prefix]) {
   return new Promise((resolve, reject) => {

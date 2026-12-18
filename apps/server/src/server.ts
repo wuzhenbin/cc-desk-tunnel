@@ -2818,7 +2818,7 @@ export function createProxyServer(options: ServerOptions) {
       protocolVersion: PROTOCOL_VERSION,
       connectionId: peer.id,
       adapter,
-      ...(codex && { codex: 2 as const }),
+      ...(codex && { codex: 2 as const, codexTerminal: true as const }),
       model: options.claude?.model,
       version,
       update: updates?.state,

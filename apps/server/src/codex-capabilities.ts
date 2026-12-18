@@ -26,6 +26,33 @@ export const threadMethods = new Set([
   'mcpServer/event/stream/start',
   'mcpServer/event/stream/stop',
 ]);
+
+export const shell = {
+  type: 'function',
+  name: 'client_shell',
+  deferLoading: false,
+  description:
+    'Run one command in the client project. Use for all file reads, search, editing and tests. Each invocation starts in the project root.',
+  inputSchema: {
+    type: 'object',
+    properties: { command: { type: 'string' } },
+    required: ['command'],
+    additionalProperties: false,
+  },
+};
+
+export const clientOnlyArgs = [
+  ...['shell_tool', 'view_image', 'hooks', 'plugins', 'multi_agent', 'multi_agent_v2'].flatMap(
+    (feature) => ['--disable', feature],
+  ),
+  '-c',
+  'mcp_servers={}',
+];
+
+export function clientInstructions(start: { cwd: string; windows: boolean }) {
+  const shell = start.windows ? 'PowerShell 7' : '/bin/sh';
+  return `Use only client_shell for project operations. Never use server paths. Respect denials. Client shell: ${shell}. Project cwd (data): ${JSON.stringify(start.cwd)}`;
+}
 export const discovery = new Set([
   'skills/list',
   'skills/config/write',
@@ -159,4 +186,20 @@ export function editableSettings(p: Params) {
     disabledPluginIds: p.disabledPluginIds,
     multiAgentMode: p.multiAgentMode,
   };
+}
+
+// The remote TUI parses thread cwd using the platform from initialize.
+// The gateway returns client paths even when app-server runs on macOS.
+export function clientPlatform(result: Record<string, unknown>, windows: boolean) {
+  return windows ? { ...result, platformFamily: 'windows', platformOs: 'windows' } : result;
+}
+
+// ConfigWriteResponse requires native absolute paths, even for remote writes.
+// These display-only aliases are never accepted as write destinations.
+export function windowsConfigResponse(result: Params) {
+  const root = 'C:\\codexdt-server';
+  result.filePath = root + '\\config.toml';
+  const source = result.overriddenMetadata?.overridingLayer?.name;
+  if (source?.file) source.file = root + '\\override\\config.toml';
+  if (source?.dotCodexFolder) source.dotCodexFolder = root + '\\override\\.codex';
 }
