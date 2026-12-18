@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, RequestListener } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { createServer as createHttpsServer } from 'node:https';
+import type { Socket } from 'node:net';
 import { WebSocket, WebSocketServer, createWebSocketStream } from 'ws';
 import {
   deleteSession,
@@ -566,6 +567,12 @@ export function createProxyServer(options: ServerOptions) {
         handler,
       )
     : createServer(handler);
+  // Track the transport before TLS or HTTP parsing so shutdown can close unfinished handshakes too.
+  const sockets = new Set<Socket>();
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_FRAME_BYTES,
@@ -3990,20 +3997,20 @@ export function createProxyServer(options: ServerOptions) {
         ...[...peers].map((peer) => peer.tunnel?.close()),
         ...[...seats.values()].map((seat) => seat.door?.close()),
       ];
-      for (const peer of peers) peer.socket.terminate();
-      for (const open of fileConnections.values()) for (const socket of open) socket.terminate();
+      const listenerClosed = new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+      for (const client of wss.clients) client.terminate();
       files?.close();
-      await Promise.all([...tasks]);
+      for (const socket of sockets) socket.destroy();
+      const webSocketsClosed = new Promise<void>((resolve) => wss.close(() => resolve()));
+      await Promise.all([...tasks, listenerClosed, webSocketsClosed]);
       await terminalCleanup;
       await Promise.all([...tunnelTasks]);
       await Promise.all(cleanup);
       await usageReceiver?.close();
       await forwardsClosed;
       await bgClosed;
-      await new Promise<void>((resolve) => wss.close(() => resolve()));
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
       store.close();
     },
   };

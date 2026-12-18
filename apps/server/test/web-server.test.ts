@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -18,6 +19,7 @@ import { terminalArguments } from '../src/native-terminal.ts';
 import { totp } from '../src/web-totp.ts';
 import { saying } from './fixtures/zh.ts';
 import { take } from './fixtures/wait.ts';
+import { defaultCertificate } from './fixtures/web-certificates.ts';
 
 const token = 'web-integration-token-' + randomUUID();
 class Client {
@@ -122,6 +124,42 @@ async function fixture(t: TestContext, stepMs = 1) {
     },
   };
 }
+
+test(
+  'shutdown closes unfinished TLS handshakes and open WebSockets',
+  { timeout: 5000 },
+  async (t) => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'cc-web-shutdown-'));
+    const server = createProxyServer({
+      token,
+      dataDir,
+      tls: {
+        cert: Buffer.from(defaultCertificate.cert),
+        key: Buffer.from(defaultCertificate.key),
+      },
+    });
+    const url = await server.listen(0);
+    const { hostname, port } = new URL(url);
+    const stalled = connect({ host: hostname, port: Number(port) });
+    const client = new WebSocket(url.replace('https:', 'wss:') + '/ws', {
+      rejectUnauthorized: false,
+    });
+    let shutdown: Promise<void> | undefined;
+    t.after(async () => {
+      stalled.destroy();
+      client.terminate();
+      try {
+        await (shutdown ?? server.close());
+      } finally {
+        rmSync(dataDir, { recursive: true, force: true });
+      }
+    });
+    await Promise.all([once(stalled, 'connect'), once(client, 'open')]);
+    const disconnected = Promise.all([once(stalled, 'close'), once(client, 'close')]);
+    shutdown = server.close();
+    await Promise.all([disconnected, shutdown]);
+  },
+);
 
 test('browser history parts are connection-owned, cancellable and leave ordinary reads available', async (t) => {
   const f = await fixture(t);

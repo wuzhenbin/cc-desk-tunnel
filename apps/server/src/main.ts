@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createProxyServer } from './server.ts';
 import { existsSync, rmSync } from 'node:fs';
+import { constants } from 'node:os';
 import { clearServiceVariables, environmentConfig } from './config.ts';
 import {
   COMPILE_CACHE,
@@ -77,18 +78,28 @@ if (native && options.claude && process.platform === 'linux') {
     );
 }
 const server = createProxyServer(options);
-console.log(`Proxy ${native ? 'native' : 'simulation'} service: ${await server.listen(port)}`);
+const address = await server.listen(port);
 // The entry script counts starts of an upgraded program and gives up on it after three that did not get here.
 if (programDir) rmSync(join(programDir, 'attempts'), { force: true });
-let stopping = false;
-async function stop() {
-  if (stopping) return;
-  stopping = true;
-  await server.close();
+const shutdownTimeoutMs = 10_000;
+let shutdownTimer: NodeJS.Timeout | undefined;
+function stop(signal: 'SIGINT' | 'SIGTERM') {
+  const exitCode = 128 + constants.signals[signal];
+  if (shutdownTimer) {
+    console.error(`Received ${signal} during shutdown, forcing exit.`);
+    process.exit(exitCode);
+  }
+  console.log(`Received ${signal}, stopping service…`);
+  // Also bound the time spent waiting for handles left open after server.close().
+  shutdownTimer = setTimeout(() => {
+    console.error(`Service did not exit within ${shutdownTimeoutMs / 1000}s, forcing exit.`);
+    process.exit(exitCode);
+  }, shutdownTimeoutMs).unref();
+  void server.close().catch((error) => {
+    console.error('Service shutdown failed:', error);
+    process.exitCode = 1;
+  });
 }
-process.on('SIGINT', () => {
-  void stop();
-});
-process.on('SIGTERM', () => {
-  void stop();
-});
+process.on('SIGINT', () => stop('SIGINT'));
+process.on('SIGTERM', () => stop('SIGTERM'));
+console.log(`Proxy ${native ? 'native' : 'simulation'} service: ${address}`);
