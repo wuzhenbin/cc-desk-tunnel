@@ -367,3 +367,79 @@ test('Windows config response keeps override warnings and maps nested paths', ()
     );
   }
 });
+
+for (const windows of [false, true])
+  test(
+    `server terminal saves allowed preferences for ${windows ? 'Windows' : 'POSIX'} clients`,
+    { skip: !process.env.TEST_CODEX_CLI, timeout: 20000 },
+    async (t) => {
+      const { EventEmitter } = await import('node:events');
+      const { nativeCodex } = await import('../../server/src/codex-native.ts');
+      const { sessions } = await import('../../server/src/codex.ts');
+      const socket = new EventEmitter();
+      t.after(() => socket.emit('close'));
+      const server = temporary(t);
+      writeFileSync(
+        join(server, 'config.toml'),
+        'model_provider="mock"\n[model_providers.mock]\nname="mock"\nbase_url="http://127.0.0.1:1/v1"\nwire_api="responses"\n',
+      );
+      const executable = join(server, 'run');
+      writeFileSync(
+        executable,
+        '#!/bin/sh\nexport HOME="$(dirname "$0")" CODEX_HOME="$(dirname "$0")"\nexec "$TEST_CODEX_CLI" "$@"\n',
+        { mode: 0o700 },
+      );
+      const project = windows ? String.raw`C:\work\project` : server;
+      const store = sessions(server, 'device', project, windows);
+      const pending = new Map();
+      let id = 0;
+      const gateway = nativeCodex({
+        root: server,
+        start: { cwd: project, windows, yolo: false },
+        store,
+        session: store.select(),
+        active: new Set(),
+        executable,
+        socket,
+        send() {},
+        terminal: {
+          reply(message) {
+            const waiter = pending.get(message.id);
+            if (!waiter) return;
+            pending.delete(message.id);
+            if (message.error) waiter.reject(Error(message.error.message));
+            else waiter.resolve(message.result);
+          },
+          stopped() {},
+        },
+      });
+      t.after(() => gateway.close());
+      function rpc(method, params = {}) {
+        const waiter = Promise.withResolvers();
+        pending.set(++id, waiter);
+        gateway.fromTerminal({ method, params, id });
+        return waiter.promise;
+      }
+      await rpc('initialize');
+      const batch = await rpc('config/batchWrite', {
+        edits: [{ keyPath: 'model', value: 'gpt-5', mergeStrategy: 'replace' }],
+      });
+      assert.equal(batch.status, 'ok');
+      // The TUI runs on this server, so it gets the server's own path.
+      assert.ok(batch.filePath.endsWith('config.toml'));
+      assert.ok(!batch.filePath.startsWith('C:'));
+      await rpc('config/value/write', {
+        keyPath: 'model_reasoning_effort',
+        value: 'high',
+        mergeStrategy: 'replace',
+      });
+      assert.match(readFileSync(join(server, 'config.toml'), 'utf8'), /model\s*=\s*"gpt-5"/);
+      await assert.rejects(
+        rpc('config/value/write', {
+          keyPath: 'sandbox_mode',
+          value: 'danger-full-access',
+          mergeStrategy: 'replace',
+        }),
+      );
+    },
+  );

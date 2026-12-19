@@ -93,6 +93,9 @@ const terminalMethods = new Set([
   'modelProvider/list',
   'modelProvider/capabilities/read',
   'config/read',
+  // /model and /theme save their choice here; preferenceWrite still limits the keys.
+  'config/value/write',
+  'config/batchWrite',
   'configRequirements/read',
   'collaborationMode/list',
   'experimentalFeature/list',
@@ -595,7 +598,9 @@ export function nativeCodex({
     }
     if (info.method === 'account/read' && !result.account && result.requiresOpenaiAuth)
       return stop(say('service:codex.loginServer'));
+    // A server TUI parses the path with the server's own rules: only a Windows TUI gets a Windows path.
     if (
+      !terminal &&
       start.windows &&
       (info.method === 'config/value/write' || info.method === 'config/batchWrite')
     )
