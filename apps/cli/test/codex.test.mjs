@@ -356,8 +356,11 @@ stream_max_retries = 0
               if (!finished && hostedCalls.length >= expected && chunk.includes('state=done')) {
                 finished = true;
                 terminal.resize(102, 33);
-                setTimeout(() => terminal.write('\x03'), 150);
-                setTimeout(() => terminal.write('\x03'), 350);
+                // Copied through the client's terminal (OSC 52), not to the server's clipboard.
+                setTimeout(() => terminal.write('/copy'), 150);
+                setTimeout(() => terminal.write('\r'), 600);
+                setTimeout(() => terminal.write('\x03'), 1500);
+                setTimeout(() => terminal.write('\x03'), 1800);
               }
             });
             terminal.onExit(({ exitCode }) => {
@@ -366,6 +369,10 @@ stream_max_retries = 0
             });
           });
           assert.doesNotMatch(display, /No active thread is available/);
+          assert.ok(
+            display.includes('\x1b]52;c;' + Buffer.from('完成').toString('base64')),
+            display.slice(-2000),
+          );
           // The footer under the composer names the client's directory, not the server's empty one.
           assert.ok(display.includes(join(basename(root), 'client')), display.slice(-2000));
           return { id: display.match(/codex-[\da-f-]+/)?.[0], denied };

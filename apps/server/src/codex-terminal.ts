@@ -83,6 +83,9 @@ export function hostedCodex(options: Options) {
           env: {
             ...definedEnvironment(process.env),
             TERM: 'xterm-256color',
+            // The TUI copies to the clipboard of the machine it runs on unless it is in an SSH session; then it
+            // sends OSC 52, which reaches the client's terminal and so its clipboard.
+            SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0',
             CODEXDT_TERMINAL_TOKEN: token,
           },
         },
