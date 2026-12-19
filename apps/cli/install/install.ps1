@@ -15,13 +15,42 @@ if ((Resolve-Path $PSScriptRoot).Path -ne $target) {
   Get-Item "$target.old-*" -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
   $old = $null
+  $inPlace = $false
   if (Test-Path $target) {
     $old = "$target.old-$(Get-Random)"
-    Rename-Item $target (Split-Path $old -Leaf)
+    try {
+      Rename-Item $target (Split-Path $old -Leaf)
+    } catch {
+      # The folder itself is held open, as by a `ccdt online` that runs from it: the files that changed are
+      # replaced where they are. A program that runs keeps its own file locked, which matters only where it changed.
+      $old = $null
+      $inPlace = $true
+    }
   }
-  New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
-  Copy-Item -Recurse $PSScriptRoot $target
-  if ($old) { Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue }
+  if ($inPlace) {
+    $source = (Resolve-Path $PSScriptRoot).Path
+    $locked = @()
+    foreach ($file in Get-ChildItem -LiteralPath $source -Recurse -File) {
+      $to = Join-Path $target $file.FullName.Substring($source.Length + 1)
+      # One that cannot even be read is taken as changed, and is reported if it cannot be written either.
+      $same = $false
+      try {
+        $same = (Test-Path -LiteralPath $to) -and (Get-Item -LiteralPath $to).Length -eq $file.Length -and
+          (Get-FileHash -LiteralPath $to).Hash -eq (Get-FileHash -LiteralPath $file.FullName).Hash
+      } catch {}
+      if ($same) { continue }
+      New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+      try { Copy-Item -LiteralPath $file.FullName $to -Force } catch { $locked += $to }
+    }
+    if ($locked) {
+      throw (Words "以下文件正在使用，未能更新（先停止 ccdt online 或关闭使用它的程序后重试）：`n$($locked -join "`n")" `
+          "These files are in use and were not updated (stop ccdt online or close what uses them, then try again):`n$($locked -join "`n")")
+    }
+  } else {
+    New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
+    Copy-Item -Recurse $PSScriptRoot $target
+    if ($old) { Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue }
+  }
 }
 $path = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (-not (($path -split ';') -contains $target)) {
