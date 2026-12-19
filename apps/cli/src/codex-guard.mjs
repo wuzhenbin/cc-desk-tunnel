@@ -5,7 +5,7 @@ import { t } from './i18n.mjs';
 
 // Without YOLO, what the server's app-server asks the client's exec-server to do is checked here, on the client.
 // The exec-server enforces only the sandbox it is sent, and the server decides that: an approved command comes with
-// `sandbox: null`, and on Windows a "read-only" sandbox is not enforced at all (windowsSandboxLevel: disabled). So
+// `sandbox: null`, and on Windows a sandbox is enforced only when its windowsSandboxLevel is not `disabled`. So
 // a command runs without a sandbox only when the user approved that call in the local TUI (its itemId is the
 // request's toolCallId), chose full access there, or allows it now; a write needs a file change the user approved,
 // or workspace-write chosen in the TUI, and stays inside the project or the temporary directory.
