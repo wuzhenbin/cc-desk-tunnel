@@ -126,6 +126,21 @@ export function carriesPath(value: unknown): boolean {
   return false;
 }
 
+// The client's directory as the server's own TUI can hold it: that TUI parses every cwd with the
+// server's path rules, so a Windows path on a POSIX server becomes /C:/..., and a path it still
+// cannot hold falls back to the server's empty directory. It is shown only; nothing runs there.
+export function terminalCwd(
+  client: { cwd: string; windows: boolean },
+  fallback: string,
+  serverWindows = process.platform === 'win32',
+) {
+  if (serverWindows) return client.windows ? client.cwd : fallback;
+  if (!client.windows) return client.cwd.startsWith('/') ? client.cwd : fallback;
+  const path = client.cwd.replace(/\\/g, '/');
+  if (/^[a-zA-Z]:\//.test(path)) return '/' + path;
+  return path.startsWith('//') ? path : fallback;
+}
+
 export function nativeCodex({
   root,
   executable,
@@ -176,7 +191,7 @@ export function nativeCodex({
   let assigned = !!session.thread;
   const environmentId = 'codexdt';
   const environments = terminal ? [] : [{ environmentId, cwd: start.cwd }];
-  const displayCwd = terminal ? cwd : start.cwd;
+  const displayCwd = terminal ? terminalCwd(start, cwd) : start.cwd;
   const clientTools = new Map<string, Rpc>();
   const pending = new Map<string | number, { method: string; target?: string }>();
   const pages = new Map<string | number, ReturnType<typeof historyPage>>();
@@ -297,7 +312,7 @@ export function nativeCodex({
     }
     if (!initialized) return refuse('Not initialized');
     if (terminal && method === 'skills/list')
-      return reply({ id, result: { data: [{ cwd, skills: [], errors: [] }] } });
+      return reply({ id, result: { data: [{ cwd: displayCwd, skills: [], errors: [] }] } });
     if (terminal && !terminalMethods.has(method))
       return refuse(say('service:codex.terminalUnsupported', { method }));
     const target = p.threadId;

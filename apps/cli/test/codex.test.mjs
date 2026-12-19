@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { X509Certificate } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createProxyServer } from '../../server/src/server.ts';
@@ -366,6 +366,8 @@ stream_max_retries = 0
             });
           });
           assert.doesNotMatch(display, /No active thread is available/);
+          // The footer under the composer names the client's directory, not the server's empty one.
+          assert.ok(display.includes(join(basename(root), 'client')), display.slice(-2000));
           return { id: display.match(/codex-[\da-f-]+/)?.[0], denied };
         }
         try {
