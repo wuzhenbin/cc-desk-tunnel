@@ -35,6 +35,23 @@ const said: [ReturnType<typeof phrase>, string][] = [
     `服务端同时最多进行 ${4} 个运行或终端（按服务器内存估算，可用 PROXY_MAX_RUNS 调整）。请等其他任务结束后再试。`,
   ],
   [
+    phrase('service:codex.exited', { code: '1' }),
+    '服务端 Codex 意外退出 (' + '1' + ')，请检查版本及 codex login',
+  ],
+  [
+    phrase('service:codex.checkVersion', { message: 'E' }),
+    'E' + ' (请检查服务端 Codex 版本和登录)',
+  ],
+  [
+    phrase('service:codex.loginExpired', { message: 'E' }),
+    'E' + ' (登录失效请在服务端运行 codex login)',
+  ],
+  [phrase('service:codex.protocol', { message: 'E' }), 'Codex 协议或存储错误: ' + 'E'],
+  [phrase('service:codex.terminalUnsupported', { method: 'm' }), '服务端终端不支持 ' + 'm'],
+  [phrase('service:codex.unsupported', { method: 'm' }), 'codexdt 不支持 ' + 'm'],
+  [phrase('service:codex.environmentFailed', { message: 'E' }), 'Codex 执行环境初始化失败 ' + 'E'],
+  [phrase('service:terminalStatus.clientDirectory', { path: 'C:\\p' }), '客户端目录  ' + 'C:\\p'],
+  [
     phrase('service:memory', { free: 212 }),
     `服务器可用内存只剩 ${212} MB，不够再开一个 Claude Code。请等其他任务结束后再试。`,
   ],

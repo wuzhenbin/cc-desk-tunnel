@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { createInterface } from 'node:readline';
+import { t } from './i18n.mjs';
 
 const mime = {
   '.png': 'image/png',
@@ -21,7 +22,7 @@ async function contents(path, limit) {
   const file = await open(path, 'r');
   try {
     const stat = await file.stat();
-    if (!stat.isFile() || stat.size > limit) throw Error('附件过大或不是普通文件');
+    if (!stat.isFile() || stat.size > limit) throw Error(t('cli:codex.attachmentTooLarge'));
     return await file.readFile();
   } finally {
     await file.close();
@@ -32,7 +33,7 @@ export async function projectInput(item, skills) {
   if (item.type === 'localImage' || item.type === 'localAudio') {
     const type = item.type === 'localImage' ? 'image' : 'audio';
     const media = mime[extname(item.path).toLowerCase()];
-    if (!media?.startsWith(type + '/')) throw Error('不支持的附件类型');
+    if (!media?.startsWith(type + '/')) throw Error(t('cli:codex.attachmentType'));
     const bytes = await contents(item.path, 24 * 1024 * 1024);
     return {
       type,
@@ -42,7 +43,7 @@ export async function projectInput(item, skills) {
   }
   if (item.type === 'skill' && skills.has(item.path)) {
     const skill = skills.get(item.path);
-    if (!skill.enabled) throw Error('本机技能已停用');
+    if (!skill.enabled) throw Error(t('cli:codex.skillDisabled'));
     const body = await contents(skill.path, 1024 * 1024);
     return {
       type: 'text',
@@ -60,7 +61,7 @@ export async function projectInput(item, skills) {
   return item;
 }
 
-function localApp(file, prefix, env, notify) {
+function localApp(file, prefix, env, notify, onEnd = () => {}) {
   const child = spawn(file, [...prefix, 'app-server'], {
     env,
     stdio: ['pipe', 'pipe', 'ignore'],
@@ -75,8 +76,9 @@ function localApp(file, prefix, env, notify) {
   function close() {
     if (ended) return;
     ended = true;
-    for (const waiter of requests.values()) waiter.reject(Error('本机 Codex 已关闭'));
+    for (const waiter of requests.values()) waiter.reject(Error(t('cli:codex.localClosed')));
     requests.clear();
+    onEnd();
     child.stdin.end();
     child.kill();
     const timer = setTimeout(() => child.kill('SIGKILL'), 2000).unref();
@@ -104,7 +106,7 @@ function localApp(file, prefix, env, notify) {
     }
   });
   function call(method, params) {
-    if (ended) return Promise.reject(Error('本机 Codex 已关闭'));
+    if (ended) return Promise.reject(Error(t('cli:codex.localClosed')));
     const id = ++seq;
     const pending = Promise.withResolvers();
     requests.set(id, pending);
@@ -112,7 +114,7 @@ function localApp(file, prefix, env, notify) {
     const timer = setTimeout(
       () => {
         requests.delete(id);
-        pending.reject(Error(method + ' 超时'));
+        pending.reject(Error(t('cli:codex.callTimeout', { method })));
       },
       method === 'mcpServer/tool/call' ? 300000 : 15000,
     );
@@ -171,8 +173,17 @@ export function projectBridge({
     }
   }
   function call(method, params) {
-    if (closed) throw Error('会话已关闭');
-    app ??= localApp(file, prefix, env, notify);
+    if (closed) throw Error(t('cli:codex.sessionClosed'));
+    // A local app-server that ended (crashed or killed) is started again on the next call; its threads went with it.
+    if (!app) {
+      const current = localApp(file, prefix, env, notify, () => {
+        if (app !== current) return;
+        app = undefined;
+        threads.clear();
+        shell = undefined;
+      });
+      app = current;
+    }
     return app.call(method, params);
   }
   function localThread(id) {
@@ -240,7 +251,10 @@ export function projectBridge({
           threadId: p.threadId,
           turnId: p.turnId,
           environmentId: null,
-          message: '允许客户端调用 ' + tool.tool + '？\n' + JSON.stringify(p.arguments),
+          message: t('cli:codex.allowTool', {
+            tool: tool.tool,
+            arguments: JSON.stringify(p.arguments),
+          }),
           requestedSchema: { type: 'object', properties: {} },
         },
       });
@@ -255,7 +269,7 @@ export function projectBridge({
     try {
       await load();
       const tool = tools.get(p.tool);
-      if (!tool || !(await confirmed(p, tool))) throw Error('客户端 MCP 工具不可用或未授权');
+      if (!tool || !(await confirmed(p, tool))) throw Error(t('cli:codex.toolDenied'));
       const result = await call('mcpServer/tool/call', {
         threadId: await localThread(p.threadId),
         server: tool.server,
@@ -313,7 +327,7 @@ export function projectBridge({
         return toUi({ id, result: await call(method, params) });
       }
       if (method === 'thread/shellCommand') {
-        if (shell) throw Error('已有本机命令正在执行');
+        if (shell) throw Error(t('cli:codex.commandRunning'));
         const local = await localThread(p.threadId);
         shell = { local, remote: p.threadId };
         try {
@@ -362,7 +376,7 @@ export function projectBridge({
         if (method === 'turn/start') images = [];
       }
       if (Array.isArray(p.input) && Buffer.byteLength(JSON.stringify(m)) > 48 * 1024 * 1024)
-        throw Error('附件合计过大，请分次发送');
+        throw Error(t('cli:codex.attachmentsTooLarge'));
       toHost(m);
     } catch (e) {
       toUi({ id, error: { code: -32602, message: e.message } });

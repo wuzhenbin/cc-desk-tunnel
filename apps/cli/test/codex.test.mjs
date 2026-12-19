@@ -1,6 +1,7 @@
 import { packets, receiver, MAX_FRAME_BYTES } from '@cc-desk-tunnel/protocol';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { t as words } from '../src/i18n.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
@@ -13,6 +14,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
 import { X509Certificate } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -60,7 +62,14 @@ test(
     writeFileSync(onPath, '#!/bin/sh\necho codex-cli 9.1.0\n', { mode: 0o700 });
     writeFileSync(explicit, '#!/bin/sh\necho codex-cli 9.2.0\n', { mode: 0o700 });
     mkdirSync(join(bundled, '..'), { recursive: true });
-    writeFileSync(resolver, readFileSync(resolve('apps/cli/src/codex-command.mjs')));
+    // Alone in a folder laid out as the package is; its words still come from the catalogs.
+    writeFileSync(
+      resolver,
+      readFileSync(resolve('apps/cli/src/codex-command.mjs'), 'utf8').replace(
+        "'./i18n.mjs'",
+        JSON.stringify(pathToFileURL(resolve('apps/cli/src/i18n.mjs')).href),
+      ),
+    );
     const env = { ...process.env, PATH: root, CODEXDT_CODEX_PATH: '' };
     const report = async (override) => {
       const { stdout } = await promisify(execFile)(
@@ -70,7 +79,7 @@ test(
       );
       return stdout.trim();
     };
-    await assert.rejects(report(''), /缺少项目 Codex CLI/);
+    await assert.rejects(report(''), (e) => e.stderr.includes(words('cli:codex.noProjectCodex')));
     assert.equal(await report(explicit), 'codex-cli 9.2.0');
     await assert.rejects(report(join(root, 'missing')), /CODEXDT_CODEX_PATH/);
     writeFileSync(bundled, '#!/bin/sh\necho codex-cli 9.3.0\n', { mode: 0o700 });
@@ -337,7 +346,10 @@ stream_max_retries = 0
                 setTimeout(() => terminal.write(prompt), 100);
                 setTimeout(() => terminal.write('\r'), 250);
               }
-              if (!denied && display.includes('允许以当前客户端用户执行？')) {
+              if (
+                !denied &&
+                display.includes(words('cli:codex.allowCommand').replace(' [y/N] ', ''))
+              ) {
                 denied = true;
                 terminal.write('n');
               }

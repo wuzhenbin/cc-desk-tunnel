@@ -2,11 +2,13 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { t } from './i18n.mjs';
 
 function inspect(file) {
   const result = spawnSync(file, ['--version'], {
     encoding: 'utf8',
-    timeout: 5000,
+    // A first run of a large executable may wait on the virus scanner.
+    timeout: 30000,
     windowsHide: true,
   });
   const version = /^codex-cli\s+(\S+)\s*$/.exec(result.stdout ?? '')?.[1];
@@ -18,7 +20,7 @@ export function localCodex() {
   const bundled = fileURLToPath(new URL('./vendor/codex/bin/' + binary, import.meta.url));
   if (existsSync(bundled)) {
     const codex = inspect(bundled);
-    if (!codex) throw Error('无法启动安装包内的 Codex CLI');
+    if (!codex) throw Error(t('cli:codex.bundledFailed'));
     return codex;
   }
   // The same build marker ccdt uses distinguishes installed packages from source checkouts.
@@ -26,7 +28,7 @@ export function localCodex() {
   const explicit = process.env.CODEXDT_CODEX_PATH;
   if (explicit) {
     const codex = inspect(resolve(explicit));
-    if (!codex) throw Error('无法启动指定的 Codex CLI，请检查 CODEXDT_CODEX_PATH');
+    if (!codex) throw Error(t('cli:codex.explicitFailed'));
     return codex;
   }
 }

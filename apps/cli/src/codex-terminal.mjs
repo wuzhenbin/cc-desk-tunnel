@@ -1,6 +1,8 @@
 import { RESTORE } from './terminal.mjs';
+import { safeId } from './codex-native.mjs';
 import { execute } from './codex-shell.mjs';
 import { MAX_FRAME_BYTES } from '@cc-desk-tunnel/protocol';
+import { currentLanguage, t } from './i18n.mjs';
 
 export async function hostedChat(service, options, input = process.stdin, output = process.stdout) {
   const commands = new Map();
@@ -39,7 +41,7 @@ export async function hostedChat(service, options, input = process.stdin, output
   const resize = () => {
     if (opened) send('resize', size());
   };
-  const lost = () => reject(Error('隧道已断开，使用 codexdt -c 续聊'));
+  const lost = () => reject(Error(t('cli:codex.tunnelLost')));
   const stop = () => resolve(130);
   const outputError = (error) => reject(error);
   function screen(message) {
@@ -69,7 +71,11 @@ export async function hostedChat(service, options, input = process.stdin, output
     switch (message.action) {
       case 'ready':
         opened = true;
-        console.error('Codex 会话 ' + message.id + (options.yolo ? ' · YOLO 已开启' : ''));
+        console.error(
+          t(options.yolo ? 'cli:codex.sessionYolo' : 'cli:codex.session', {
+            id: safeId(message.id),
+          }),
+        );
         resize();
         break;
       case 'screen':
@@ -85,7 +91,7 @@ export async function hostedChat(service, options, input = process.stdin, output
             /[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
             (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
           );
-          output.write(`\r\n$ ${command}\r\n允许以当前客户端用户执行？ [y/N] `);
+          output.write(`\r\n$ ${command}\r\n${t('cli:codex.allowCommand')}`);
         }
         break;
       }
@@ -118,6 +124,7 @@ export async function hostedChat(service, options, input = process.stdin, output
       input.resume();
       const start = {
         cwd: process.cwd(),
+        language: currentLanguage(),
         windows: process.platform === 'win32',
         resume: options.continue ? 'latest' : options.resume,
         model: options.model,
@@ -126,7 +133,7 @@ export async function hostedChat(service, options, input = process.stdin, output
         ...size(),
       };
       if (Buffer.byteLength(JSON.stringify(start)) > MAX_FRAME_BYTES - 64)
-        throw Error('首条消息超过隧道单帧上限，请进入终端后输入');
+        throw Error(t('cli:codex.firstMessageTooLarge'));
       send('terminal', start);
     }
     return await promise;

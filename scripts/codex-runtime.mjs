@@ -36,7 +36,12 @@ export async function stageRuntime(stage, system) {
   if ('sha512-' + createHash('sha512').update(bytes).digest('base64') !== integrity)
     throw Error('Invalid Codex runtime checksum');
   if (response) writeFileSync(archive, bytes);
-  execFileSync('tar', ['-xzf', archive, '-C', target, '--strip-components=3', 'package/vendor']);
+  // The system's own tar: Git Bash's GNU tar would read C:\ in the path as a remote host.
+  const tar =
+    process.platform === 'win32'
+      ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
+      : 'tar';
+  execFileSync(tar, ['-xzf', archive, '-C', target, '--strip-components=3', 'package/vendor']);
   const binary = system.startsWith('win32-') ? 'codex.exe' : 'codex';
   if (!existsSync(join(target, 'bin', binary)))
     throw Error(`Missing Codex executable in npm package for ${variant}`);

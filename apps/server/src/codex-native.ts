@@ -20,15 +20,18 @@ import { createInterface } from 'node:readline';
 import { WebSocket, WebSocketServer } from 'ws';
 import { codexRequest, packets, receiver } from '@cc-desk-tunnel/protocol';
 import type { sessions } from './codex.ts';
+import { codexWords } from './codex-words.ts';
 
 type Store = ReturnType<typeof sessions>;
 type Options = {
   root: string;
   executable: string;
-  start: { cwd: string; windows: boolean; yolo: boolean };
+  start: { cwd: string; windows: boolean; yolo: boolean; language?: string };
   store: Store;
   session: ReturnType<Store['select']>;
   active: Set<string>;
+  // Called once when this session ends, however it ends.
+  onStop?: () => void;
   socket: WebSocket;
   send: (action: string, data?: object) => void;
   terminal?: { reply: (message: Rpc) => void; stopped: () => void };
@@ -119,10 +122,12 @@ export function nativeCodex({
   store,
   session,
   active,
+  onStop,
   socket,
   send,
   terminal,
 }: Options) {
+  const say = codexWords(start.language);
   const cwd = join(root, 'codex', 'empty');
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
   const token = randomBytes(32).toString('hex');
@@ -168,13 +173,14 @@ export function nativeCodex({
   const plugins = new Set<string>();
   const knownSkills = new Set<string>();
   const approvals = new Set<number | string>();
-  const timer = setTimeout(() => stop('Codex 远程环境连接超时'), 45000);
+  const timer = setTimeout(() => stop(say('service:codex.remoteTimeout')), 45000);
   function stop(message?: string) {
     if (closed) return;
     closed = true;
     clearTimeout(timer);
     if (message) send('error', { message });
     for (const id of locked) active.delete(id);
+    onStop?.();
     executor?.terminate();
     relay?.close();
     app.stdin.end();
@@ -184,10 +190,10 @@ export function nativeCodex({
     terminal?.stopped();
   }
   socket.once('close', () => stop());
-  app.on('error', () => stop('服务端无法启动 codex app-server'));
-  app.on('exit', () => stop('服务端 Codex 退出，请检查版本和登录'));
-  app.stdin.on('error', () => stop('Codex 输入通道已关闭'));
-  relay?.on('error', () => stop('无法连接客户端执行环境'));
+  app.on('error', () => stop(say('service:codex.appServer')));
+  app.on('exit', () => stop(say('service:codex.appExited')));
+  app.stdin.on('error', () => stop(say('service:codex.inputClosed')));
+  relay?.on('error', () => stop(say('service:codex.cannotReach')));
   relay?.on('listening', () => {
     if (!closed) send('native', { id: session.id, thread: session.thread });
   });
@@ -200,8 +206,8 @@ export function nativeCodex({
     ws.on('message', (raw, binary) => {
       for (const part of packets('executor', raw as Buffer, binary)) send('packet', part);
     });
-    ws.on('error', () => stop('客户端执行环境异常'));
-    ws.on('close', () => stop('客户端执行环境已断开'));
+    ws.on('error', () => stop(say('service:codex.executorFailed')));
+    ws.on('close', () => stop(say('service:codex.executorClosed')));
   });
   function write(m: Rpc) {
     if (!closed) app.stdin.write(JSON.stringify(m) + '\n');
@@ -256,15 +262,16 @@ export function nativeCodex({
     if (!initialized) return refuse('Not initialized');
     if (terminal && method === 'skills/list')
       return reply({ id, result: { data: [{ cwd, skills: [], errors: [] }] } });
-    if (terminal && !terminalMethods.has(method)) return refuse('服务端终端不支持 ' + method);
+    if (terminal && !terminalMethods.has(method))
+      return refuse(say('service:codex.terminalUnsupported', { method }));
     const target = p.threadId;
-    if (target != null && !project().has(target)) return refuse('当前项目没有该会话');
+    if (target != null && !project().has(target)) return refuse(say('service:codex.notInProject'));
     if (method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork') {
       if (method !== 'thread/start') {
         const key = project().get(target);
-        if (!key) return refuse('当前项目没有该会话');
+        if (!key) return refuse(say('service:codex.notInProject'));
         if (method === 'thread/resume') {
-          if (active.has(key) && !locked.has(key)) return refuse('此会话已被占用');
+          if (active.has(key) && !locked.has(key)) return refuse(say('service:codex.taken'));
           active.add(key);
           locked.add(key);
         }
@@ -300,20 +307,24 @@ export function nativeCodex({
             }),
       };
     } else if (scoped.has(method)) {
-      if (!owned.has(target)) return refuse('请先恢复当前项目的会话');
+      if (!owned.has(target)) return refuse(say('service:codex.resumeFirst'));
       if (terminal && method === 'turn/interrupt') {
         for (const [id, tool] of clientTools) {
           if (tool.params?.threadId !== target) continue;
           clientTools.delete(id);
+          // The app-server still waits on its item/tool/call; answer it, or the turn hangs.
+          toolResult(tool.id, false, 'Interrupted by the user');
           send('interrupt', { id });
         }
       }
       if (method === 'thread/prepareApprovedPlan') delete p.attachmentPath;
-      if (method === 'turn/settings/update') m.params = { ...p, environments };
+      // As thread/settings/update: no server cwd, writable roots or external sandbox from the client.
+      if (method === 'turn/settings/update')
+        m.params = { ...p, ...editableSettings(p, say), cwd: undefined, environments };
       if (method === 'thread/settings/update') {
         m.params = {
           threadId: target,
-          ...editableSettings(p),
+          ...editableSettings(p, say),
           serviceTier: p.serviceTier,
           environments,
           model: p.model,
@@ -334,7 +345,7 @@ export function nativeCodex({
               !(i.type === 'skill' && skillPaths.has(i.path)),
           )
         )
-          return refuse('仅支持文字或已嵌入的附件');
+          return refuse(say('service:codex.textOnly'));
         m.params = {
           threadId: target,
           input: p.input,
@@ -361,14 +372,14 @@ export function nativeCodex({
         !['thread/loaded/list', 'thread/list', 'thread/search'].includes(method) &&
         !ids.has(target)
       )
-        return refuse('当前项目没有该会话');
+        return refuse(say('service:codex.notInProject'));
       if (method === 'thread/list' || method === 'thread/search') {
         const selected = [...ids.keys()].filter(
           (key) =>
             (!p.includedThreadIds || p.includedThreadIds.includes(key)) &&
             !p.excludedThreadIds?.includes(key),
         );
-        const page = historyPage(selected, p);
+        const page = historyPage(selected, p, say);
         if (!page.query.includedThreadIds.length)
           return reply({
             id,
@@ -380,22 +391,22 @@ export function nativeCodex({
       if (['skills/list', 'hooks/list', 'plugin/list', 'plugin/installed'].includes(method))
         m.params = method === 'hooks/list' && target ? { threadId: target } : { ...p, cwds: [cwd] };
       if (method === 'skills/config/write' && (!p.path || !knownSkills.has(p.path)))
-        return refuse('仅可修改已发现的技能');
+        return refuse(say('service:codex.knownSkills'));
       if (method === 'plugin/uninstall' && !plugins.has(p.pluginId))
-        return refuse('请先列出已安装的插件');
+        return refuse(say('service:codex.listPlugins'));
       if (
         ['plugin/read', 'plugin/install'].includes(method) &&
         p.marketplacePath &&
         !marketplaces.has(p.marketplacePath)
       )
-        return refuse('未知插件市场');
+        return refuse(say('service:codex.unknownMarket'));
       if (method === 'permissionProfile/list') m.params = { ...p, cwd };
       if (method === 'config/value/write' || method === 'config/batchWrite') {
-        if (!preferenceWrite(method, p)) return refuse('仅允许修改 Codex 偏好设置');
+        if (!preferenceWrite(method, p)) return refuse(say('service:codex.preferencesOnly'));
       }
       if (method === 'config/read') m.params = { cwd, includeLayers: false };
       if (method === 'account/read') m.params = { refreshToken: false };
-    } else return refuse('codexdt 不支持 ' + method);
+    } else return refuse(say('service:codex.unsupported', { method }));
     pending.set(id, { method, target });
     write({ id, method: method === 'thread/search' ? 'thread/list' : method, params: m.params });
   }
@@ -410,7 +421,7 @@ export function nativeCodex({
         return;
       }
       const address = relay?.address();
-      if (!address || typeof address === 'string') return stop('执行端口不可用');
+      if (!address || typeof address === 'string') return stop(say('service:codex.noPort'));
       write({
         id: 'dt:add',
         method: 'environment/add',
@@ -424,18 +435,20 @@ export function nativeCodex({
     }
     if (id === 'dt:account') {
       if (m.error) return stop(m.error.message);
-      if (!result.account && result.requiresOpenaiAuth) return stop('请在服务端执行 codex login');
+      if (!result.account && result.requiresOpenaiAuth)
+        return stop(say('service:codex.loginServer'));
       initialized = true;
       clearTimeout(timer);
       reply(init!);
       return;
     }
     if (id === 'dt:add' || id === 'dt:info') {
-      if (m.error) return stop('Codex 执行环境初始化失败 ' + m.error.message);
+      if (m.error)
+        return stop(say('service:codex.environmentFailed', { message: m.error.message }));
       if (id === 'dt:add')
         write({ id: 'dt:info', method: 'environment/info', params: { environmentId } });
       else {
-        if (!executor || !init) return stop('客户端执行环境不可用');
+        if (!executor || !init) return stop(say('service:codex.executorUnavailable'));
         write({ id: 'dt:account', method: 'account/read', params: { refreshToken: false } });
       }
       return;
@@ -491,7 +504,17 @@ export function nativeCodex({
     if (!info) return;
     const page = pages.get(id);
     pages.delete(id);
-    if (m.error) return reply(m);
+    if (m.error) {
+      // A resume that failed holds no thread: free the lock taken for it in request().
+      if (info.method === 'thread/resume' && info.target && !owned.has(info.target)) {
+        const key = project().get(info.target);
+        if (key && key !== session.id) {
+          active.delete(key);
+          locked.delete(key);
+        }
+      }
+      return reply(m);
+    }
     if (info.method === 'skills/list' || info.method === 'hooks/list') {
       for (const row of result.data) {
         row.cwd = start.cwd;
@@ -523,7 +546,7 @@ export function nativeCodex({
       }
     }
     if (info.method === 'account/read' && !result.account && result.requiresOpenaiAuth)
-      return stop('请在服务端执行 codex login');
+      return stop(say('service:codex.loginServer'));
     if (
       start.windows &&
       (info.method === 'config/value/write' || info.method === 'config/batchWrite')
@@ -544,9 +567,9 @@ export function nativeCodex({
           ? thread.environments?.length !== 0
           : thread.environments?.[0]?.environmentId !== environmentId)
       )
-        return stop('服务端不支持客户端执行环境');
+        return stop(say('service:codex.noClientEnvironment'));
       if (info.method === 'thread/resume' && info.target !== thread.id)
-        return stop('Codex 会话不匹配');
+        return stop(say('service:codex.sessionMismatch'));
       const key = project().get(thread.id) ?? (!assigned ? session.id : 'codex-' + randomUUID());
       assigned = true;
       active.add(key);
@@ -592,7 +615,7 @@ export function nativeCodex({
   const receive = receiver((lane, data, binary) => {
     if (lane === 'rpc') request(JSON.parse(data.toString()));
     else if (executor?.readyState === WebSocket.OPEN) executor.send(data, { binary });
-    else stop('客户端执行环境未连接');
+    else stop(say('service:codex.notConnected'));
   });
   const fromTunnel = (raw: unknown) => {
     if (closed) return;
@@ -606,11 +629,11 @@ export function nativeCodex({
         }
         return;
       }
-      if (terminal) return stop('无效的 Codex 终端请求');
-      if (frame.action !== 'packet') return stop('无效的 Codex 远程请求');
+      if (terminal) return stop(say('service:codex.badTerminalRequest'));
+      if (frame.action !== 'packet') return stop(say('service:codex.badRemoteRequest'));
       receive(frame);
     } catch {
-      stop('Codex 远程协议错误');
+      stop(say('service:codex.remoteProtocol'));
     }
   };
   return Object.assign(fromTunnel, { fromTerminal: request, close: stop });

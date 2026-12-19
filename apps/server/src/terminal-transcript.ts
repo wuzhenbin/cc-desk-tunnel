@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { codexWords } from './codex-words.ts';
 import {
   closeSync,
   mkdirSync,
@@ -717,7 +718,9 @@ export function terminalSettings(
     const keep = `s=$(cat); printf '%s\\n' "$s" > ${quote(`${statusPath}.new`)} && mv -f ${quote(`${statusPath}.new`)} ${quote(statusPath)}`;
     // Show the session's client project without rewriting Claude's terminal output.
     const project = devicePath?.replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu, '�');
-    const display = project ? `; printf '%s\\n' ${quote('客户端目录  ' + project)}` : '';
+    const display = project
+      ? `; printf '%s\\n' ${quote(codexWords()('service:terminalStatus.clientDirectory', { path: project }))}`
+      : '';
     statusLine = own
       ? { ...own, command: `${keep}${display}; printf '%s' "$s" | {\n${own.command}\n}` }
       : { type: 'command', command: keep + display };

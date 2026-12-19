@@ -1,4 +1,5 @@
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { hostname } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -368,6 +369,8 @@ const DESKTOP_UPGRADE = (next) =>
     ? t('cli:upgrade.withWindow', { version: next })
     : t('cli:upgrade.withWindowPage', { version: next, page: releasePage(next) });
 
+const forkPackage = () => existsSync(fileURLToPath(new URL('./vendor/codex', import.meta.url)));
+
 async function upgrade(config, values) {
   const server = await target(config, values);
   const token = await credentials(server);
@@ -450,6 +453,11 @@ async function upgrade(config, values) {
   }
   if (desktop) {
     say(DESKTOP_UPGRADE(next));
+    return 1;
+  }
+  // A package built with codexdt (this fork) would be replaced by the upstream release, which has no codexdt.
+  if (forkPackage()) {
+    say(t('cli:upgrade.forkPackage', { version: next }));
     return 1;
   }
   say(dim(t('cli:upgrade.downloading', { version: next })));

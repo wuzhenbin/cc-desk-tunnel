@@ -16,6 +16,8 @@ export const codexRequest = z.discriminatedUnion('action', [
     cwd: z.string().min(1).max(4096),
     windows: z.boolean(),
     resume: z.string().min(1).optional(),
+    // The language the client shows, for what the server says (codexdt 0.3.30 and later); else the catalogs' own.
+    language: z.string().max(20).optional(),
     model: z.string().min(1).max(200).optional(),
   }),
   z.object({ action: z.literal('packet'), ...packet }),
@@ -24,6 +26,8 @@ export const codexRequest = z.discriminatedUnion('action', [
     cwd: z.string().min(1).max(4096),
     windows: z.boolean(),
     resume: z.string().min(1).optional(),
+    // The language the client shows, for what the server says (codexdt 0.3.30 and later); else the catalogs' own.
+    language: z.string().max(20).optional(),
     yolo: z.boolean(),
     model: z.string().min(1).max(200).optional(),
     prompt: z.string().min(1).max(200000).optional(),
@@ -37,6 +41,8 @@ export const codexRequest = z.discriminatedUnion('action', [
     cwd: z.string().min(1).max(4096),
     windows: z.boolean(),
     resume: z.string().min(1).optional(),
+    // The language the client shows, for what the server says (codexdt 0.3.30 and later); else the catalogs' own.
+    language: z.string().max(20).optional(),
     yolo: z.boolean(),
   }),
   z.object({ action: z.literal('prompt'), text: z.string().trim().min(1).max(200000) }),

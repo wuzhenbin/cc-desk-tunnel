@@ -6,6 +6,7 @@ import { codexRequest } from '@cc-desk-tunnel/protocol';
 import type { z } from 'zod';
 import { definedEnvironment, NativeTerminal } from './native-terminal.ts';
 import { nativeCodex } from './codex-native.ts';
+import { codexWords } from './codex-words.ts';
 
 type Options = Omit<Parameters<typeof nativeCodex>[0], 'terminal' | 'start'> & {
   start: Extract<z.infer<typeof codexRequest>, { action: 'terminal' }>;
@@ -13,6 +14,7 @@ type Options = Omit<Parameters<typeof nativeCodex>[0], 'terminal' | 'start'> & {
 
 export function hostedCodex(options: Options) {
   const { executable, root, send, session, socket, start } = options;
+  const say = codexWords(start.language);
   const token = randomBytes(32).toString('hex');
   const bridge = new WebSocketServer({
     host: '127.0.0.1',
@@ -103,7 +105,7 @@ export function hostedCodex(options: Options) {
       else if (message.action === 'resize' && terminal) terminal.resize(message.cols, message.rows);
       else if (message.action === 'ack' && terminal) terminal.acknowledge(message.bytes);
       else if (message.action === 'result') gateway(raw);
-      else throw Error('无效的 Codex 终端消息');
+      else throw Error(say('service:codex.badTerminalMessage'));
     } catch (e) {
       fail(e as Error);
     }

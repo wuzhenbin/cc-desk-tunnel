@@ -8,6 +8,7 @@ import type { WebSocket } from 'ws';
 import { codexRequest as request } from '@cc-desk-tunnel/protocol';
 import { hostedCodex } from './codex-terminal.ts';
 import { clientInstructions, clientOnlyArgs, shell } from './codex-capabilities.ts';
+import { codexWords, type Say } from './codex-words.ts';
 
 // One Tunnel service has one authenticated principal. Never accept a Codex thread ID
 // or a server-side working directory from a peer.
@@ -17,6 +18,7 @@ export function sessions(
   cwd: string,
   windows: boolean,
   hosted = false,
+  say: Say = codexWords(),
 ) {
   const key = createHash('sha256')
     .update(JSON.stringify([device, windows, windows ? cwd.toLowerCase() : cwd]))
@@ -39,11 +41,12 @@ export function sessions(
       const list = read();
       const byThread = list.find((s) => s.thread === resume);
       if (!byThread && resume !== 'latest' && !resume.startsWith('codex-'))
-        throw Error('不是 Codex 隧道会话 ID，Claude 会话请使用 ccdt');
-      const match = byThread ?? (resume === 'latest' ? list[0] : list.find((s) => s.id === resume));
-      if (!match) throw Error('当前设备和项目没有匹配的 Codex 会话');
-      if (hosted && !match.hosted)
-        throw Error('这个会话使用旧模式创建，请用 --native 或 --line 继续');
+        throw Error(say('service:codex.notCodexId'));
+      // The latest session this mode can continue: a full-screen terminal takes only hosted ones.
+      const latest = hosted ? list.find((s) => s.hosted) : list[0];
+      const match = byThread ?? (resume === 'latest' ? latest : list.find((s) => s.id === resume));
+      if (!match) throw Error(say('service:codex.noMatch'));
+      if (hosted && !match.hosted) throw Error(say('service:codex.oldMode'));
       return match;
     },
     save(id: string, thread: string, terminal = hosted) {
@@ -60,35 +63,54 @@ export function sessions(
 }
 
 export function codexGateway(root: string, executable: string, limit = 8) {
+  // `active` locks threads (one session each); `running` counts sessions against the limit.
   const active = new Set<string>();
+  const running = new Set<object>();
   const channels = new WeakMap<WebSocket, (value: unknown) => void>();
   return (socket: WebSocket, device: string | undefined, value: unknown) => {
     const existing = channels.get(socket);
     if (existing) return existing(value);
+    let say = codexWords();
     const send = (action: string, data: object = {}) => {
       if (socket.readyState === socket.OPEN)
         socket.send(JSON.stringify({ type: 'codex', action, ...data }));
     };
     try {
       const start = request.parse(value);
+      if ('language' in start) say = codexWords(start.language);
+      const own = {};
+      let handler: ((value: unknown) => void) | undefined;
+      // A socket whose session ended may open another one.
+      const onStop = () => {
+        running.delete(own);
+        if (channels.get(socket) === handler) channels.delete(socket);
+      };
       if ((start.action === 'native' || start.action === 'terminal') && device) {
-        if (active.size >= limit) throw Error('Codex 已达到并发上限');
-        const store = sessions(root, device, start.cwd, start.windows, start.action === 'terminal');
-        const session = store.select(start.resume);
-        if (active.has(session.id)) throw Error('此 Codex 会话正在使用中');
-        channels.set(
-          socket,
-          start.action === 'terminal'
-            ? hostedCodex({ root, executable, start, store, session, active, socket, send })
-            : nativeCodex({ root, executable, start, store, session, active, socket, send }),
+        if (running.size >= limit) throw Error(say('service:codex.limit'));
+        const store = sessions(
+          root,
+          device,
+          start.cwd,
+          start.windows,
+          start.action === 'terminal',
+          say,
         );
+        const session = store.select(start.resume);
+        if (active.has(session.id)) throw Error(say('service:codex.inUse'));
+        running.add(own);
+        const options = { root, executable, store, session, active, onStop, socket, send };
+        handler =
+          start.action === 'terminal'
+            ? hostedCodex({ ...options, start })
+            : nativeCodex({ ...options, start });
+        if (running.has(own)) channels.set(socket, handler);
         return;
       }
-      if (start.action !== 'open' || !device) throw Error('Codex 需要先连接客户端设备');
-      if (active.size >= limit) throw Error('Codex 已达到并发上限');
-      const store = sessions(root, device, start.cwd, start.windows);
+      if (start.action !== 'open' || !device) throw Error(say('service:codex.needsDevice'));
+      if (running.size >= limit) throw Error(say('service:codex.limit'));
+      const store = sessions(root, device, start.cwd, start.windows, false, say);
       const session = store.select(start.resume);
-      if (active.has(session.id)) throw Error('此 Codex 会话正在使用中');
+      if (active.has(session.id)) throw Error(say('service:codex.inUse'));
       const newThread = !session.thread;
       const cwd = join(root, 'codex', 'empty');
       mkdirSync(cwd, { recursive: true, mode: 0o700 });
@@ -97,17 +119,19 @@ export function codexGateway(root: string, executable: string, limit = 8) {
         stdio: ['pipe', 'pipe', 'ignore'],
       });
       active.add(session.id);
+      running.add(own);
       let stopped = false,
         ready = false,
         busy = false,
         answer = '';
       const tools = new Map<string, number | string>();
-      const timer = setTimeout(() => fail('Codex 启动超时，请检查服务端登录和版本'), 60000);
+      const timer = setTimeout(() => fail(say('service:codex.startTimeout')), 60000);
       function stop() {
         if (stopped) return;
         stopped = true;
         clearTimeout(timer);
         active.delete(session.id);
+        onStop();
         child.stdin.end();
         child.kill();
         const kill = setTimeout(() => child.kill('SIGKILL'), 3000);
@@ -119,21 +143,19 @@ export function codexGateway(root: string, executable: string, limit = 8) {
         stop();
       }
       socket.once('close', stop);
-      child.once('error', () => fail('服务端无法启动 codex，请安装 Codex CLI 并检查路径'));
-      child.once('exit', (code) =>
-        fail('服务端 Codex 意外退出 (' + code + ')，请检查版本及 codex login'),
-      );
-      child.stdin.on('error', () => fail('服务端 Codex 通道已关闭'));
+      child.once('error', () => fail(say('service:codex.cannotStart')));
+      child.once('exit', (code) => fail(say('service:codex.exited', { code: String(code) })));
+      child.stdin.on('error', () => fail(say('service:codex.channelClosed')));
       function write(message: object) {
         if (!stopped) child.stdin.write(JSON.stringify(message) + '\n');
       }
       function call(method: string, params: object) {
         write({ id: method, method, params });
       }
-      channels.set(socket, (frame) => {
+      handler = (frame) => {
         if (stopped) return;
         const parsed = request.safeParse(frame);
-        if (!parsed.success) return fail('无效的 Codex 请求');
+        if (!parsed.success) return fail(say('service:codex.badRequest'));
         const msg = parsed.data;
         if (msg.action === 'prompt' && ready && !busy) {
           busy = true;
@@ -149,20 +171,22 @@ export function codexGateway(root: string, executable: string, limit = 8) {
             result: { success: msg.success, contentItems: [{ type: 'inputText', text: msg.text }] },
           });
           tools.delete(msg.id);
-        } else fail('Codex 会话状态不匹配');
-      });
+        } else fail(say('service:codex.stateMismatch'));
+      };
+      channels.set(socket, handler);
       createInterface({ input: child.stdout }).on('line', (line) => {
         if (stopped) return;
         try {
           const { id, method, params: p, result, error } = JSON.parse(line);
-          if (error) return fail(error.message + ' (请检查服务端 Codex 版本和登录)');
+          if (error) return fail(say('service:codex.checkVersion', { message: error.message }));
           if (method && id != null) {
             if (
               method === 'item/tool/call' &&
               busy &&
               p.threadId === session.thread &&
               p.tool === shell.name &&
-              typeof p.arguments?.command === 'string'
+              typeof p.arguments?.command === 'string' &&
+              p.arguments.command.length <= 24000
             ) {
               const key = randomUUID();
               tools.set(key, id);
@@ -176,7 +200,7 @@ export function codexGateway(root: string, executable: string, limit = 8) {
             call('account/read', { refreshToken: false });
           } else if (id === 'account/read') {
             if (!result.account && result.requiresOpenaiAuth)
-              return fail('请在服务端运行 codex login 后重试');
+              return fail(say('service:codex.login'));
             const options = {
               cwd,
               model: start.model,
@@ -189,9 +213,9 @@ export function codexGateway(root: string, executable: string, limit = 8) {
             else call('thread/start', { ...options, environments: [], dynamicTools: [shell] });
           } else if (id === 'thread/start' || id === 'thread/resume') {
             if (id === 'thread/start' && result.thread.environments?.length !== 0)
-              return fail('服务端 Codex 不支持禁用本地执行环境，请升级');
+              return fail(say('service:codex.noDisable'));
             if (!result.thread.id || (session.thread && result.thread.id !== session.thread))
-              return fail('Codex 线程 ID 不匹配');
+              return fail(say('service:codex.threadMismatch'));
             session.thread = result.thread.id;
             clearTimeout(timer);
             ready = true;
@@ -205,15 +229,16 @@ export function codexGateway(root: string, executable: string, limit = 8) {
               busy = false;
               if (p.turn.status !== 'completed')
                 return fail(
-                  (p.turn.error?.message ?? p.turn.status) +
-                    ' (登录失效请在服务端运行 codex login)',
+                  say('service:codex.loginExpired', {
+                    message: p.turn.error?.message ?? p.turn.status,
+                  }),
                 );
               store.save(session.id, session.thread, newThread);
               send('done', { text: answer });
             }
           }
         } catch (e) {
-          fail('Codex 协议或存储错误: ' + (e as Error).message);
+          fail(say('service:codex.protocol', { message: (e as Error).message }));
         }
       });
       call('initialize', {

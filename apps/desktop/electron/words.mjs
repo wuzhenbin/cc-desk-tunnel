@@ -5,6 +5,8 @@ import { createI18n, resolveLanguage, sourceLanguage, wordsText } from '@cc-desk
 // settings or else the system's, so that a window and what surrounds it agree.
 const i18n = createI18n(sourceLanguage);
 export const t = i18n.t;
+// The language words are said in now, for a service that says its own (codexdt's start request).
+export const currentLanguage = () => i18n.language;
 // Changes to the language `choice` resolves to among the system's; true when that is a change.
 export function followLanguage(choice, systemLanguages) {
   const language = resolveLanguage(choice, systemLanguages);

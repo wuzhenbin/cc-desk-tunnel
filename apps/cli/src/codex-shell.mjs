@@ -1,19 +1,21 @@
 import { spawn } from 'node:child_process';
 import { components } from './runtime.mjs';
 
+// As ccdt's device-pwsh (apps/server/src/tunnel.ts): the script is read whole from standard input (no command-line
+// length limit), the console is switched to UTF-8 so programs writing in its code page (GBK on a Chinese Windows)
+// come back readable, and a native program's own exit code is kept.
+const SCRIPT_FROM_STDIN =
+  '[Console]::InputEncoding=[Text.UTF8Encoding]::new($false);[Console]::OutputEncoding=[Console]::InputEncoding;' +
+  '$PSStyle.OutputRendering=[Management.Automation.OutputRendering]::PlainText;$s=[Console]::In.ReadToEnd();' +
+  '$global:LASTEXITCODE=$null;& ([scriptblock]::Create($s));if($null -ne $LASTEXITCODE){exit $LASTEXITCODE};exit [int](-not $?)';
+
 // Even escaped control characters must fit in a 256 KiB tunnel frame.
 export function execute(command, signal) {
   signal.throwIfAborted();
   const windows = process.platform === 'win32';
   const shell = windows ? components().powershell : '/bin/sh';
   const args = windows
-    ? [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-EncodedCommand',
-        Buffer.from(command, 'utf16le').toString('base64'),
-      ]
+    ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', SCRIPT_FROM_STDIN]
     : ['-c', command];
   const env = { ...process.env };
   delete env.CCDT_TOKEN;
@@ -22,8 +24,9 @@ export function execute(command, signal) {
       env,
       detached: !windows,
       windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [windows ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     });
+    if (windows) child.stdin.on('error', () => {}).end(command);
     let text = '',
       failed = '';
     function kill() {

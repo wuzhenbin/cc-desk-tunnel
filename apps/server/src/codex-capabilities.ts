@@ -1,3 +1,5 @@
+import { codexWords, type Say } from './codex-words.ts';
+
 // Operations handled by the user's official Codex installation. File and
 // process requests from the TUI stay on the client, outside this list.
 export const threadMethods = new Set([
@@ -91,6 +93,8 @@ export const notifications = new Set([
   'mcpServer/event/stream/notification',
 ]);
 
+// Written to the server's own ~/.codex/config.toml, which its local codex shares: no approval, sandbox, hook or
+// plugin switches from a client.
 export const preferences = [
   'model',
   'model_reasoning_effort',
@@ -99,9 +103,6 @@ export const preferences = [
   'service_tier',
   'web_search',
   'personality',
-  'approval_policy',
-  'sandbox_mode',
-  'approvals_reviewer',
   'plan_mode_reasoning_effort',
   'tui.theme',
   'tui.status_line',
@@ -114,8 +115,6 @@ export const preferences = [
   'tui.show_raw_agent_reasoning',
   'features.multi_agent',
   'features.multi_agent_v2',
-  'features.hooks',
-  'features.plugins',
   'features.shell_snapshot',
   'features.unified_exec',
   'features.image_generation',
@@ -139,7 +138,7 @@ export function preferenceWrite(method: string, p: Params) {
 
 // Each app-server request accepts at most 100 includedThreadIds. Continue
 // through the project's other batches without ever querying global history.
-export function historyPage(ids: string[], params: Params) {
+export function historyPage(ids: string[], params: Params, say: Say = codexWords()) {
   const cursor = params.cursor;
   let offset = 0,
     inner: string | undefined;
@@ -153,7 +152,7 @@ export function historyPage(ids: string[], params: Params) {
       offset % 100 !== 0 ||
       (inner != null && typeof inner !== 'string')
     )
-      throw Error('无效的历史游标');
+      throw Error(say('service:codex.badCursor'));
   }
   const encode = (at: number, next?: string) =>
     Buffer.from(JSON.stringify({ offset: at, inner: next })).toString('base64url');
@@ -174,11 +173,11 @@ export function historyPage(ids: string[], params: Params) {
   };
 }
 
-export function editableSettings(p: Params) {
+export function editableSettings(p: Params, say: Say = codexWords()) {
   // These refer to the registered client environment. Never forward a custom
   // server worktree, config layer, or filesystem root in a permission change.
   const sandboxPolicy = p.sandboxPolicy;
-  if (sandboxPolicy?.type === 'externalSandbox') throw Error('不支持外部沙箱');
+  if (sandboxPolicy?.type === 'externalSandbox') throw Error(say('service:codex.externalSandbox'));
   return {
     approvalPolicy: p.approvalPolicy,
     approvalsReviewer: p.approvalsReviewer,

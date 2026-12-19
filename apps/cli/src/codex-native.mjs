@@ -1,12 +1,29 @@
 import { projectBridge } from './codex-project.mjs';
+import { RESTORE } from './terminal.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { delimiter, join, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { WebSocket, WebSocketServer } from 'ws';
 import { packets, receiver } from '@cc-desk-tunnel/protocol';
+import { currentLanguage, t } from './i18n.mjs';
+
+// A copy of process.env is a plain object: on Windows its PATH is spelled `Path`, and a second `PATH` key would
+// replace it in the child, leaving only what was prepended.
+export function prependPath(env, directory) {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  env[key] = env[key] ? directory + delimiter + env[key] : directory;
+}
+
+export const safeId = (id) => String(id).replace(/[^\w.:-]/g, '');
+
+function restoreTerminal() {
+  if (!process.stdout.isTTY) return;
+  if (process.stdin.isTTY) process.stdin.setRawMode?.(false);
+  process.stdout.write(RESTORE);
+}
 
 export function nativeChat(service, v, [file, ...prefix]) {
   return new Promise((resolve, reject) => {
@@ -16,10 +33,10 @@ export function nativeChat(service, v, [file, ...prefix]) {
     const env = { ...process.env };
     delete env.CCDT_TOKEN;
     const tools = join(dirname(file), '..', 'codex-path');
-    if (existsSync(tools)) env.PATH = tools + (process.platform === 'win32' ? ';' : ':') + env.PATH;
+    if (existsSync(tools)) prependPath(env, tools);
     if (process.platform === 'win32') {
       const pwsh = fileURLToPath(new URL('./vendor/pwsh/', import.meta.url));
-      if (existsSync(pwsh)) env.PATH = pwsh + ';' + env.PATH;
+      if (existsSync(pwsh)) prependPath(env, pwsh);
     }
     const ui = new WebSocketServer({
       host: '127.0.0.1',
@@ -32,7 +49,7 @@ export function nativeChat(service, v, [file, ...prefix]) {
       remote,
       local,
       done = false;
-    const timeout = setTimeout(() => finish(1, 'Codex 客户端启动超时'), 60000);
+    const timeout = setTimeout(() => finish(1, t('cli:codex.startTimeout')), 60000);
     function finish(code, message) {
       if (done) return;
       done = true;
@@ -45,18 +62,27 @@ export function nativeChat(service, v, [file, ...prefix]) {
       remote?.terminate();
       local?.terminate();
       ui.close();
+      const settle = () => (message ? reject(Error(message)) : resolve(code));
+      let waiting = false;
       for (const child of [tui, executor]) {
-        if (child && child.exitCode === null) {
+        if (child && child.exitCode === null && child.signalCode === null) {
           child.kill();
           const kill = setTimeout(() => child.kill('SIGKILL'), 2000).unref();
           child.once('close', () => clearTimeout(kill));
+          // A TUI ended from here (tunnel lost, timeout, SIGTERM) never restores the screen itself.
+          if (child === tui && !v.print) {
+            waiting = true;
+            child.once('close', () => {
+              restoreTerminal();
+              settle();
+            });
+          }
         }
       }
-      if (message) reject(Error(message));
-      else resolve(code);
+      if (!waiting) settle();
     }
     function lost() {
-      finish(1, '隧道已断开，使用 codexdt -c 续聊');
+      finish(1, t('cli:codex.tunnelLost'));
     }
     function cancel() {
       finish(130);
@@ -92,13 +118,13 @@ export function nativeChat(service, v, [file, ...prefix]) {
           finish(1, e.message);
         }
       });
-      ws.on('error', () => finish(1, 'Codex 本机通道异常'));
+      ws.on('error', () => finish(1, t('cli:codex.localChannel')));
     }
     const receive = receiver((lane, data, binary) => {
       if (lane === 'rpc')
         project.fromHost(JSON.parse(data.toString())).catch((e) => finish(1, e.message));
       else if (local?.readyState === WebSocket.OPEN) local.send(data, { binary });
-      else finish(1, '客户端执行器离线');
+      else finish(1, t('cli:codex.executorOffline'));
     });
     function messageFromServer(m) {
       if (m.type !== 'codex' || done) return;
@@ -114,8 +140,11 @@ export function nativeChat(service, v, [file, ...prefix]) {
       if (m.action !== 'native' || tui) return;
       // Remote resume rejects CLI permission overrides. The gateway sets
       // sandbox and approvals on both thread/start and thread/resume.
-      if (m.thread && !/^[0-9a-f-]{36}$/i.test(m.thread)) return finish(1, '无效的 Codex 会话');
-      console.error('Codex 会话 ' + m.id + (v.yolo ? ' · YOLO 已开启' : ''));
+      if (m.thread && !/^[0-9a-f-]{36}$/i.test(m.thread))
+        return finish(1, t('cli:codex.badSession'));
+      console.error(
+        t(v.yolo ? 'cli:codex.sessionYolo' : 'cli:codex.session', { id: safeId(m.id) }),
+      );
       const args = [
         ...prefix,
         ...(v.print ? ['exec'] : []),
@@ -162,18 +191,20 @@ export function nativeChat(service, v, [file, ...prefix]) {
         { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true },
       );
       executor.once('error', (e) => finish(1, e.message));
-      executor.once('exit', () => finish(1, '请升级客户端 Codex CLI，或使用 --line'));
+      executor.once('exit', () => finish(1, t('cli:codex.upgradeLocal')));
       createInterface({ input: executor.stdout }).once('line', (url) => {
         if (done) return;
-        if (!/^ws:\/\/127\.0\.0\.1:\d+$/.test(url)) return finish(1, '无效的本机执行端口');
+        if (!/^ws:\/\/127\.0\.0\.1:\d+$/.test(url))
+          return finish(1, t('cli:codex.badExecutorPort'));
         local = new WebSocket(url, { headers: { Authorization: 'Bearer ' + capability } });
         forward('executor', local);
-        local.once('close', () => finish(1, '客户端执行器已断开'));
+        local.once('close', () => finish(1, t('cli:codex.executorClosed')));
         local.once('open', () =>
           service.send({
             type: 'codex',
             action: 'native',
             cwd: process.cwd(),
+            language: currentLanguage(),
             windows: process.platform === 'win32',
             resume: v.continue ? 'latest' : v.resume,
             yolo: v.yolo,
