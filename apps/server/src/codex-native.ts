@@ -32,6 +32,8 @@ type Options = {
   active: Set<string>;
   // Called once when this session ends, however it ends.
   onStop?: () => void;
+  // Each child process's exit, for the service to wait on when it closes.
+  watch?: (exited: Promise<unknown>) => void;
   socket: WebSocket;
   send: (action: string, data?: object) => void;
   terminal?: { reply: (message: Rpc) => void; stopped: () => void };
@@ -115,6 +117,15 @@ const terminalMethods = new Set([
 // The official TUI normally has administrative access to an app-server. Expose
 // only project-scoped conversations. Never proxy arbitrary file/config or
 // execution RPCs, thread paths, or a client-supplied executor URL.
+// Any string in a value that names a file: absolute, home-relative or a file URL, on either system.
+export function carriesPath(value: unknown): boolean {
+  if (typeof value === 'string')
+    return /^(?:[a-zA-Z]:[\\/]|[\\/]|~[\\/]?|file:)/.test(value.trim());
+  if (Array.isArray(value)) return value.some(carriesPath);
+  if (value && typeof value === 'object') return Object.values(value).some(carriesPath);
+  return false;
+}
+
 export function nativeCodex({
   root,
   executable,
@@ -123,6 +134,7 @@ export function nativeCodex({
   session,
   active,
   onStop,
+  watch,
   socket,
   send,
   terminal,
@@ -152,6 +164,8 @@ export function nativeCodex({
         ],
     { cwd, stdio: ['pipe', 'pipe', 'ignore'] },
   );
+  watch?.(new Promise((resolve) => app.once('close', resolve)));
+  const lines = createInterface({ input: app.stdout });
   const owned = new Map<string, string>();
   const locked = new Set([session.id]);
   active.add(session.id);
@@ -170,14 +184,32 @@ export function nativeCodex({
   const children = new Map<string, string>();
   const skillPaths = new Set<string>();
   const marketplaces = new Set<string>();
-  const plugins = new Set<string>();
   const knownSkills = new Set<string>();
   const approvals = new Set<number | string>();
   const timer = setTimeout(() => stop(say('service:codex.remoteTimeout')), 45000);
+  // A tunnel that takes less than is sent holds the rest here: past HIGH bytes waiting on the socket, the
+  // app-server's output and the executor are paused until it is down to LOW.
+  const HIGH = 8 * 1024 * 1024,
+    LOW = 1024 * 1024;
+  let draining: NodeJS.Timeout | undefined;
+  function throttle() {
+    if (draining || closed || socket.bufferedAmount < HIGH) return;
+    lines.pause();
+    executor?.pause();
+    draining = setInterval(() => {
+      if (!closed && socket.bufferedAmount >= LOW) return;
+      clearInterval(draining);
+      draining = undefined;
+      if (closed) return;
+      lines.resume();
+      executor?.resume();
+    }, 20);
+  }
   function stop(message?: string) {
     if (closed) return;
     closed = true;
     clearTimeout(timer);
+    clearInterval(draining);
     if (message) send('error', { message });
     for (const id of locked) active.delete(id);
     onStop?.();
@@ -205,6 +237,7 @@ export function nativeCodex({
     executor = ws;
     ws.on('message', (raw, binary) => {
       for (const part of packets('executor', raw as Buffer, binary)) send('packet', part);
+      throttle();
     });
     ws.on('error', () => stop(say('service:codex.executorFailed')));
     ws.on('close', () => stop(say('service:codex.executorClosed')));
@@ -215,7 +248,10 @@ export function nativeCodex({
   function reply(m: Rpc) {
     if (closed) return;
     if (terminal) terminal.reply(m);
-    else for (const part of packets('rpc', Buffer.from(JSON.stringify(m)))) send('packet', part);
+    else {
+      for (const part of packets('rpc', Buffer.from(JSON.stringify(m)))) send('packet', part);
+      throttle();
+    }
   }
   function toolResult(id: Rpc['id'], success: boolean, text: string) {
     write({ id, result: { success, contentItems: [{ type: 'inputText', text }] } });
@@ -318,6 +354,9 @@ export function nativeCodex({
         }
       }
       if (method === 'thread/prepareApprovedPlan') delete p.attachmentPath;
+      // The server's app-server would read a path in an attachment from the server's own disk.
+      if (method === 'thread/attachment/add' && carriesPath(p.payload))
+        return refuse(say('service:codex.attachmentPath'));
       // As thread/settings/update: no server cwd, writable roots or external sandbox from the client.
       if (method === 'turn/settings/update')
         m.params = { ...p, ...editableSettings(p, say), cwd: undefined, environments };
@@ -392,13 +431,8 @@ export function nativeCodex({
         m.params = method === 'hooks/list' && target ? { threadId: target } : { ...p, cwds: [cwd] };
       if (method === 'skills/config/write' && (!p.path || !knownSkills.has(p.path)))
         return refuse(say('service:codex.knownSkills'));
-      if (method === 'plugin/uninstall' && !plugins.has(p.pluginId))
-        return refuse(say('service:codex.listPlugins'));
-      if (
-        ['plugin/read', 'plugin/install'].includes(method) &&
-        p.marketplacePath &&
-        !marketplaces.has(p.marketplacePath)
-      )
+      // Plugins are installed in Codex on the server itself, not from a client: their MCP servers run there.
+      if (method === 'plugin/read' && p.marketplacePath && !marketplaces.has(p.marketplacePath))
         return refuse(say('service:codex.unknownMarket'));
       if (method === 'permissionProfile/list') m.params = { ...p, cwd };
       if (method === 'config/value/write' || method === 'config/batchWrite') {
@@ -534,7 +568,6 @@ export function nativeCodex({
     if (info.method === 'plugin/list' || info.method === 'plugin/installed') {
       for (const market of result.marketplaces ?? []) {
         if (market.path) marketplaces.add(market.path);
-        for (const plugin of market.plugins ?? []) if (plugin.installed) plugins.add(plugin.id);
       }
     }
     if (info.method === 'thread/unsubscribe' && info.target && result.status === 'unsubscribed') {
@@ -604,7 +637,7 @@ export function nativeCodex({
       result.data = result.data.filter((key: string) => owned.has(key));
     reply(m);
   }
-  createInterface({ input: app.stdout }).on('line', (line) => {
+  lines.on('line', (line) => {
     if (!closed)
       try {
         response(JSON.parse(line));

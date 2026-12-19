@@ -307,7 +307,6 @@
     "resumeFirst": "请先恢复当前项目的会话",
     "textOnly": "仅支持文字或已嵌入的附件",
     "knownSkills": "仅可修改已发现的技能",
-    "listPlugins": "请先列出已安装的插件",
     "unknownMarket": "未知插件市场",
     "preferencesOnly": "仅允许修改 Codex 偏好设置",
     "unsupported": "codexdt 不支持 {{method}}",
@@ -321,7 +320,8 @@
     "badTerminalRequest": "无效的 Codex 终端请求",
     "badRemoteRequest": "无效的 Codex 远程请求",
     "remoteProtocol": "Codex 远程协议错误",
-    "badTerminalMessage": "无效的 Codex 终端消息"
+    "badTerminalMessage": "无效的 Codex 终端消息",
+    "attachmentPath": "附件不能带文件路径：服务端会读取它自己的磁盘。客户端图片请用 -i"
   },
   "terminalStatus": {
     "clientDirectory": "客户端目录  {{path}}"

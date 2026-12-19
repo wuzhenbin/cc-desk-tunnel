@@ -63,8 +63,6 @@ export const discovery = new Set([
   'skills/list',
   'skills/config/write',
   'hooks/list',
-  'plugin/install',
-  'plugin/uninstall',
   'plugin/list',
   'plugin/installed',
   'plugin/read',

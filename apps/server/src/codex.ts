@@ -63,11 +63,17 @@ export function sessions(
 }
 
 export function codexGateway(root: string, executable: string, limit = 8) {
-  // `active` locks threads (one session each); `running` counts sessions against the limit.
+  // `active` locks threads (one session each); `running` counts sessions against the limit, each with how it
+  // stops; `exits` are the child processes' exits that close() waits for.
   const active = new Set<string>();
-  const running = new Set<object>();
+  const running = new Map<object, () => void>();
+  const exits = new Set<Promise<unknown>>();
+  const watch = (exited: Promise<unknown>) => {
+    exits.add(exited);
+    void exited.finally(() => exits.delete(exited));
+  };
   const channels = new WeakMap<WebSocket, (value: unknown) => void>();
-  return (socket: WebSocket, device: string | undefined, value: unknown) => {
+  const gateway = (socket: WebSocket, device: string | undefined, value: unknown) => {
     const existing = channels.get(socket);
     if (existing) return existing(value);
     let say = codexWords();
@@ -97,13 +103,17 @@ export function codexGateway(root: string, executable: string, limit = 8) {
         );
         const session = store.select(start.resume);
         if (active.has(session.id)) throw Error(say('service:codex.inUse'));
-        running.add(own);
-        const options = { root, executable, store, session, active, onStop, socket, send };
-        handler =
+        running.set(own, () => {});
+        const options = { root, executable, store, session, active, onStop, watch, socket, send };
+        const opened =
           start.action === 'terminal'
             ? hostedCodex({ ...options, start })
             : nativeCodex({ ...options, start });
-        if (running.has(own)) channels.set(socket, handler);
+        handler = opened;
+        if (running.has(own)) {
+          running.set(own, () => opened.close());
+          channels.set(socket, opened);
+        }
         return;
       }
       if (start.action !== 'open' || !device) throw Error(say('service:codex.needsDevice'));
@@ -119,7 +129,8 @@ export function codexGateway(root: string, executable: string, limit = 8) {
         stdio: ['pipe', 'pipe', 'ignore'],
       });
       active.add(session.id);
-      running.add(own);
+      running.set(own, () => stop());
+      watch(new Promise((resolve) => child.once('close', resolve)));
       let stopped = false,
         ready = false,
         busy = false,
@@ -249,4 +260,11 @@ export function codexGateway(root: string, executable: string, limit = 8) {
       send('error', { message: (e as Error).message });
     }
   };
+  // The service closing: every session stops, and their processes have exited when this resolves.
+  return Object.assign(gateway, {
+    async close() {
+      for (const stop of [...running.values()]) stop();
+      await Promise.all([...exits]);
+    },
+  });
 }

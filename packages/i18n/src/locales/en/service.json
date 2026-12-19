@@ -316,7 +316,6 @@
     "resumeFirst": "Resume a session of this project first",
     "textOnly": "Only text or embedded attachments are supported",
     "knownSkills": "Only skills already found can be changed",
-    "listPlugins": "List the installed plugins first",
     "unknownMarket": "Unknown plugin marketplace",
     "preferencesOnly": "Only Codex preferences can be changed",
     "unsupported": "codexdt doesn’t support {{method}}",
@@ -330,7 +329,8 @@
     "badTerminalRequest": "Invalid Codex terminal request",
     "badRemoteRequest": "Invalid Codex remote request",
     "remoteProtocol": "Codex remote protocol error",
-    "badTerminalMessage": "Invalid Codex terminal message"
+    "badTerminalMessage": "Invalid Codex terminal message",
+    "attachmentPath": "An attachment can’t carry a file path: the server would read its own disk. Use -i for images on the client"
   },
   "terminalStatus": {
     "clientDirectory": "Client directory  {{path}}"

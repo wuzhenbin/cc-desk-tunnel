@@ -551,6 +551,9 @@
     "commandRunning": "A local command is already running",
     "attachmentsTooLarge": "The attachments are too large together: send them separately",
     "allowCommand": "Run as the current client user? [y/N] ",
-    "firstMessageTooLarge": "The first message is more than one tunnel frame holds: type it in the terminal instead"
+    "firstMessageTooLarge": "The first message is more than one tunnel frame holds: type it in the terminal instead",
+    "allowUnsandboxed": "Allow this to run on the client without a sandbox?\n{{command}}",
+    "allowWrite": "Allow this write on the client?\n{{method}} {{path}}",
+    "refused": "The codexdt client did not allow this (--no-yolo)"
   }
 }

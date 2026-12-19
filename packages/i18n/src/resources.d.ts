@@ -1006,6 +1006,9 @@ export type Resources = {
       attachmentsTooLarge: '附件合计过大，请分次发送';
       allowCommand: '允许以当前客户端用户执行？ [y/N] ';
       firstMessageTooLarge: '首条消息超过隧道单帧上限，请进入终端后输入';
+      allowUnsandboxed: '允许在客户端无沙箱执行？\n{{command}}';
+      allowWrite: '允许客户端写入？\n{{method}} {{path}}';
+      refused: 'codexdt 客户端未允许此操作（--no-yolo）';
     };
   };
   common: {
@@ -4030,7 +4033,6 @@ export type Resources = {
       resumeFirst: '请先恢复当前项目的会话';
       textOnly: '仅支持文字或已嵌入的附件';
       knownSkills: '仅可修改已发现的技能';
-      listPlugins: '请先列出已安装的插件';
       unknownMarket: '未知插件市场';
       preferencesOnly: '仅允许修改 Codex 偏好设置';
       unsupported: 'codexdt 不支持 {{method}}';
@@ -4045,6 +4047,7 @@ export type Resources = {
       badRemoteRequest: '无效的 Codex 远程请求';
       remoteProtocol: 'Codex 远程协议错误';
       badTerminalMessage: '无效的 Codex 终端消息';
+      attachmentPath: '附件不能带文件路径：服务端会读取它自己的磁盘。客户端图片请用 -i';
     };
     terminalStatus: {
       clientDirectory: '客户端目录  {{path}}';
@@ -6280,6 +6283,9 @@ export type Messages = {
   'cli:codex.attachmentsTooLarge': Record<string, never>;
   'cli:codex.allowCommand': Record<string, never>;
   'cli:codex.firstMessageTooLarge': Record<string, never>;
+  'cli:codex.allowUnsandboxed': { command: Value };
+  'cli:codex.allowWrite': { method: Value; path: Value };
+  'cli:codex.refused': Record<string, never>;
   'common:language.title': Record<string, never>;
   'common:language.detail': Record<string, never>;
   'common:language.system': Record<string, never>;
@@ -8308,7 +8314,6 @@ export type Messages = {
   'service:codex.resumeFirst': Record<string, never>;
   'service:codex.textOnly': Record<string, never>;
   'service:codex.knownSkills': Record<string, never>;
-  'service:codex.listPlugins': Record<string, never>;
   'service:codex.unknownMarket': Record<string, never>;
   'service:codex.preferencesOnly': Record<string, never>;
   'service:codex.unsupported': { method: Value };
@@ -8323,6 +8328,7 @@ export type Messages = {
   'service:codex.badRemoteRequest': Record<string, never>;
   'service:codex.remoteProtocol': Record<string, never>;
   'service:codex.badTerminalMessage': Record<string, never>;
+  'service:codex.attachmentPath': Record<string, never>;
   'service:terminalStatus.clientDirectory': { path: Value };
   'session:terminal.working': Record<string, never>;
   'session:terminal.waiting': Record<string, never>;

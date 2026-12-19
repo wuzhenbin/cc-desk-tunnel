@@ -31,7 +31,8 @@ export function hostedCodex(options: Options) {
     socket.off('close', close);
     ui?.terminate();
     bridge.close();
-    void terminal?.close();
+    const closing = terminal?.close();
+    if (closing) options.watch?.(closing);
     gateway.close();
   }
   const gateway = nativeCodex({
@@ -97,7 +98,7 @@ export function hostedCodex(options: Options) {
       fail(e as Error);
     }
   });
-  return (raw: unknown) => {
+  const fromTunnel = (raw: unknown) => {
     if (closed) return;
     try {
       const message = codexRequest.parse(raw);
@@ -110,4 +111,5 @@ export function hostedCodex(options: Options) {
       fail(e as Error);
     }
   };
+  return Object.assign(fromTunnel, { close });
 }

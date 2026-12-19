@@ -4052,6 +4052,8 @@ export function createProxyServer(options: ServerOptions) {
         ...[...peers].map((peer) => peer.tunnel?.close()),
         ...[...seats.values()].map((seat) => seat.door?.close()),
       ];
+      // Codex sessions stop with the service, and their processes are waited for (codex.ts).
+      const codexClosed = codex?.close();
       const listenerClosed = new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       );
@@ -4059,7 +4061,7 @@ export function createProxyServer(options: ServerOptions) {
       files?.close();
       for (const socket of sockets) socket.destroy();
       const webSocketsClosed = new Promise<void>((resolve) => wss.close(() => resolve()));
-      await Promise.all([...tasks, listenerClosed, webSocketsClosed]);
+      await Promise.all([...tasks, listenerClosed, webSocketsClosed, codexClosed]);
       await terminalCleanup;
       await Promise.all([...tunnelTasks]);
       await Promise.all(cleanup);

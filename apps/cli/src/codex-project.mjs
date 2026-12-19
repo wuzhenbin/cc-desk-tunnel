@@ -236,7 +236,16 @@ export function projectBridge({
   }
   async function confirmed(p, tool) {
     if (modeFor(p.threadId) === 'danger-full-access') return true;
-    if (!interactive) return false;
+    return ask(
+      p.threadId,
+      t('cli:codex.allowTool', { tool: tool.tool, arguments: JSON.stringify(p.arguments) }),
+      'client:' + tool.server,
+      p.turnId,
+    );
+  }
+  // A yes or no from the user, as a form in the local TUI; none without a TUI.
+  async function ask(threadId, message, serverName = 'client:codexdt', turnId) {
+    if (!interactive || closed) return false;
     const id = 'codexdt-confirm-' + randomUUID();
     const pending = Promise.withResolvers();
     confirmations.set(id, pending);
@@ -247,14 +256,11 @@ export function projectBridge({
         method: 'mcpServer/elicitation/request',
         params: {
           mode: 'form',
-          serverName: 'client:' + tool.server,
-          threadId: p.threadId,
-          turnId: p.turnId,
+          serverName,
+          threadId,
+          turnId,
           environmentId: null,
-          message: t('cli:codex.allowTool', {
-            tool: tool.tool,
-            arguments: JSON.stringify(p.arguments),
-          }),
+          message,
           requestedSchema: { type: 'object', properties: {} },
         },
       });
@@ -422,6 +428,7 @@ export function projectBridge({
   return {
     fromUi,
     fromHost,
+    ask,
     close() {
       closed = true;
       for (const wait of confirmations.values()) wait.resolve(false);

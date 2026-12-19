@@ -538,6 +538,9 @@
     "commandRunning": "已有本机命令正在执行",
     "attachmentsTooLarge": "附件合计过大，请分次发送",
     "allowCommand": "允许以当前客户端用户执行？ [y/N] ",
-    "firstMessageTooLarge": "首条消息超过隧道单帧上限，请进入终端后输入"
+    "firstMessageTooLarge": "首条消息超过隧道单帧上限，请进入终端后输入",
+    "allowUnsandboxed": "允许在客户端无沙箱执行？\n{{command}}",
+    "allowWrite": "允许客户端写入？\n{{method}} {{path}}",
+    "refused": "codexdt 客户端未允许此操作（--no-yolo）"
   }
 }

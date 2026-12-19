@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { t } from '../src/i18n.mjs';
+import { t as words } from '../src/i18n.mjs';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -329,7 +329,7 @@ test(
     await bridge.fromUi({ id: request.id, result: { action: 'decline' } });
     await call;
     assert.equal(sent.at(-1).result.success, false);
-    assert.equal(sent.at(-1).result.contentItems[0].text, t('cli:codex.toolDenied'));
+    assert.equal(sent.at(-1).result.contentItems[0].text, words('cli:codex.toolDenied'));
   },
 );
 

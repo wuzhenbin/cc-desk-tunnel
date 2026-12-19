@@ -1,4 +1,5 @@
 import { projectBridge } from './codex-project.mjs';
+import { executorGuard } from './codex-guard.mjs';
 import { RESTORE } from './terminal.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -108,12 +109,43 @@ export function nativeChat(service, v, [file, ...prefix]) {
       },
       toHost: (m) => transmit('rpc', Buffer.from(JSON.stringify(m)), false),
     });
+    const guard = executorGuard({
+      yolo: v.yolo,
+      ask: (thread, message) => project.ask(thread, message),
+    });
+    // Executor requests keep their order while one waits for the user.
+    let executorQueue = Promise.resolve();
+    function toExecutor(data, binary) {
+      executorQueue = executorQueue
+        .then(async () => {
+          const refused = await guard.check(data);
+          if (done) return;
+          if (refused) {
+            for (const id of refused.ids)
+              if (id != null)
+                transmit(
+                  'executor',
+                  Buffer.from(
+                    JSON.stringify({
+                      id,
+                      error: { code: -32001, message: t('cli:codex.refused') },
+                    }),
+                  ),
+                  false,
+                );
+          } else if (local?.readyState === WebSocket.OPEN) local.send(data, { binary });
+          else finish(1, t('cli:codex.executorOffline'));
+        })
+        .catch((e) => finish(1, e.message));
+    }
     function forward(lane, ws) {
       ws.on('message', (raw, binary) => {
         if (done) return;
         if (lane === 'executor') return transmit(lane, raw, binary);
         try {
-          project.fromUi(JSON.parse(raw.toString())).catch((e) => finish(1, e.message));
+          const message = JSON.parse(raw.toString());
+          guard.fromUi(message);
+          project.fromUi(message).catch((e) => finish(1, e.message));
         } catch (e) {
           finish(1, e.message);
         }
@@ -121,10 +153,11 @@ export function nativeChat(service, v, [file, ...prefix]) {
       ws.on('error', () => finish(1, t('cli:codex.localChannel')));
     }
     const receive = receiver((lane, data, binary) => {
-      if (lane === 'rpc')
-        project.fromHost(JSON.parse(data.toString())).catch((e) => finish(1, e.message));
-      else if (local?.readyState === WebSocket.OPEN) local.send(data, { binary });
-      else finish(1, t('cli:codex.executorOffline'));
+      if (lane === 'rpc') {
+        const message = JSON.parse(data.toString());
+        guard.fromHost(message);
+        project.fromHost(message).catch((e) => finish(1, e.message));
+      } else toExecutor(data, binary);
     });
     function messageFromServer(m) {
       if (m.type !== 'codex' || done) return;
