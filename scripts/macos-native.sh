@@ -1,11 +1,13 @@
 #!/bin/bash
-# Local-only native server. Server data lives under .local. local-account shares the user Claude profile.
+# Local-only native server. Server data lives in ~/.cc-desk-tunnel/mac-native, outside any Git repository, so the
+# sessions' working directories under data/native do not pick up this repository's instructions, Git state or memory.
+# local-account shares the user Claude profile.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 export PATH="$PWD/.tools/node/bin:$PATH"
 [[ $(uname -s) == Darwin ]]
-state="$PWD/.local/mac-native"
+state="$HOME/.cc-desk-tunnel/mac-native"
 pid_file="$state/service.pid"
 log_file="$state/service.log"
 lock_file="$state/service.lock"

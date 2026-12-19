@@ -1,10 +1,11 @@
 // Enable Web on the local native instance using the desktop protocol.
 import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { PROTOCOL_VERSION } from '@cc-desk-tunnel/protocol';
-const read = (name) =>
-  readFileSync(new URL('../.local/mac-native/' + name, import.meta.url), 'utf8');
+const read = (name) => readFileSync(join(homedir(), '.cc-desk-tunnel', 'mac-native', name), 'utf8');
 const token = read('token').trim();
 const ca = read('cert.pem');
 const origin = 'https://127.0.0.1:8787';
