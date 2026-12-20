@@ -129,19 +129,12 @@ export function carriesPath(value: unknown): boolean {
   return false;
 }
 
-// The client's directory as the server's own TUI can hold it: that TUI parses every cwd with the
-// server's path rules, so a Windows path on a POSIX server becomes /C:/..., and a path it still
-// cannot hold falls back to the server's empty directory. It is shown only; nothing runs there.
-export function terminalCwd(
-  client: { cwd: string; windows: boolean },
-  fallback: string,
-  serverWindows = process.platform === 'win32',
-) {
-  if (serverWindows) return client.windows ? client.cwd : fallback;
-  if (!client.windows) return client.cwd.startsWith('/') ? client.cwd : fallback;
-  const path = client.cwd.replace(/\\/g, '/');
-  if (/^[a-zA-Z]:\//.test(path)) return '/' + path;
-  return path.startsWith('//') ? path : fallback;
+// What the server's own TUI is told of a thread's directories. Its header box names the thread's cwd: the server's
+// empty directory, where it runs, as ccdt's header names the server's. The footer under its composer names the cwd of
+// the thread's sole environment, which it keeps as text: the client's directory, as the client wrote it. That
+// environment is only shown; the app-server's thread holds none, and nothing runs in it.
+export function terminalEnvironments(client: { cwd: string }) {
+  return [{ environmentId: 'codexdt', cwd: client.cwd, runtimeWorkspaceRoots: [client.cwd] }];
 }
 
 export function nativeCodex({
@@ -194,7 +187,14 @@ export function nativeCodex({
   let assigned = !!session.thread;
   const environmentId = 'codexdt';
   const environments = terminal ? [] : [{ environmentId, cwd: start.cwd }];
-  const displayCwd = terminal ? terminalCwd(start, cwd) : start.cwd;
+  const displayCwd = terminal ? cwd : start.cwd;
+  const shownEnvironments = terminal ? terminalEnvironments(start) : undefined;
+  // A thread as the client is told it: its cwd, and for the server TUI its shown environment.
+  function shown<T extends { cwd?: string; environments?: unknown }>(thread: T) {
+    thread.cwd = displayCwd;
+    if (shownEnvironments) thread.environments = shownEnvironments;
+    return thread;
+  }
   const clientTools = new Map<string, Rpc>();
   const pending = new Map<string | number, { method: string; target?: string }>();
   const pages = new Map<string | number, ReturnType<typeof historyPage>>();
@@ -523,12 +523,11 @@ export function nativeCodex({
           active.add(key);
         }
         if (!owned.has(t.id)) return;
-        t.cwd = displayCwd;
+        shown(t);
         return reply(m);
       }
       if (p?.threadId && !owned.has(p.threadId)) return;
-      if (method === 'thread/settings/updated' && p?.threadSettings)
-        p.threadSettings.cwd = displayCwd;
+      if (method === 'thread/settings/updated' && p?.threadSettings) shown(p.threadSettings);
       if ((method === 'turn/started' || method === 'turn/completed') && !children.has(p?.threadId))
         store.save(owned.get(p!.threadId)!, p!.threadId);
       if (id != null) {
@@ -630,7 +629,7 @@ export function nativeCodex({
       owned.set(thread.id, key);
       result.cwd = displayCwd;
       if (info.method !== 'thread/start') {
-        thread.cwd = displayCwd;
+        shown(thread);
         const bindId = 'dt:bind:' + randomUUID();
         binding.set(bindId, m);
         write({
@@ -641,12 +640,12 @@ export function nativeCodex({
         return;
       }
     }
-    if (result?.thread) result.thread.cwd = displayCwd;
+    if (result?.thread) shown(result.thread);
     if (page) {
       const ids = project();
       result.data = result.data
         .filter((t: any) => ids.has(t.id))
-        .map((t: any) => ({ ...t, cwd: displayCwd }));
+        .map((t: any) => shown({ ...t }));
       result.readStates = null;
       result.backwardsCursor = null;
       result.nextCursor = page.next(result.nextCursor);

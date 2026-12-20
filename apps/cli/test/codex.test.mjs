@@ -373,7 +373,9 @@ stream_max_retries = 0
             display.includes('\x1b]52;c;' + Buffer.from('完成').toString('base64')),
             display.slice(-2000),
           );
-          // The footer under the composer names the client's directory, not the server's empty one.
+          // The header box names the server's empty directory, as ccdt's names the server's; the footer under the
+          // composer names the client's.
+          assert.ok(display.includes(join('codex', 'empty')), display.slice(-2000));
           assert.ok(display.includes(join(basename(root), 'client')), display.slice(-2000));
           return { id: display.match(/codex-[\da-f-]+/)?.[0], denied };
         }

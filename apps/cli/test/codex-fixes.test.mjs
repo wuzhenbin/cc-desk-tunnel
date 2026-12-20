@@ -9,7 +9,7 @@ import { firstWord } from '../src/codex.mjs';
 import { prependPath, safeId } from '../src/codex-native.mjs';
 import { execute } from '../src/codex-shell.mjs';
 import { codexGateway, sessions } from '../../server/src/codex.ts';
-import { terminalCwd } from '../../server/src/codex-native.ts';
+import { terminalEnvironments } from '../../server/src/codex-native.ts';
 
 function temporary(t) {
   const root = mkdtempSync(join(tmpdir(), 'codexdt-fixes-'));
@@ -93,14 +93,9 @@ test('a session that failed frees its place and its socket', async (t) => {
   socket.emit('close');
 });
 
-test('the server TUI shows the client directory in a form its own path rules accept', () => {
-  const empty = '/srv/codex/empty';
-  const shown = (cwd, windows, serverWindows) =>
-    terminalCwd({ cwd, windows }, empty, serverWindows);
-  assert.equal(shown('C:\\Users\\me\\project', true, false), '/C:/Users/me/project');
-  assert.equal(shown('\\\\host\\share\\project', true, false), '//host/share/project');
-  assert.equal(shown('relative\\project', true, false), empty);
-  assert.equal(shown('/home/me/project', false, false), '/home/me/project');
-  assert.equal(shown('C:\\Users\\me', true, true), 'C:\\Users\\me');
-  assert.equal(shown('/home/me/project', false, true), empty);
+test('the server TUI is shown the client directory as written, as a sole environment', () => {
+  for (const cwd of ['C:\\Users\\me\\project', '\\\\host\\share\\project', '/home/me/project'])
+    assert.deepEqual(terminalEnvironments({ cwd }), [
+      { environmentId: 'codexdt', cwd, runtimeWorkspaceRoots: [cwd] },
+    ]);
 });
