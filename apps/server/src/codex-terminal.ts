@@ -8,6 +8,9 @@ import { definedEnvironment, NativeTerminal } from './native-terminal.ts';
 import { nativeCodex } from './codex-native.ts';
 import { codexWords } from './codex-words.ts';
 
+// Disambiguate escape codes (1) and report alternate keys (4), as Claude Code asks for them.
+export const KITTY_FLAGS = 1 | 4;
+
 type Options = Omit<Parameters<typeof nativeCodex>[0], 'terminal' | 'start'> & {
   start: Extract<z.infer<typeof codexRequest>, { action: 'terminal' }>;
 };
@@ -80,6 +83,10 @@ export function hostedCodex(options: Options) {
           cwd: join(root, 'codex', 'empty'),
           cols: start.cols,
           rows: start.rows,
+          // The TUI asks for kitty flags 7. On Windows, with key releases (2) reported, the console hands the client
+          // Backspace, Enter and Tab as win32-input-mode records, which the TUI cannot read. Claude Code asks for
+          // 1, or 1 and 4, and those keys stay plain.
+          keyboard: KITTY_FLAGS,
           env: {
             ...definedEnvironment(process.env),
             TERM: 'xterm-256color',

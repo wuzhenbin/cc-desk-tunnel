@@ -20,7 +20,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zhOf } from './fixtures/zh.ts';
 
-function fixture(screen?: { detached: () => void }, status?: (activity: TerminalActivity) => void) {
+function fixture(
+  screen?: { detached: () => void },
+  status?: (activity: TerminalActivity) => void,
+  keyboard?: number,
+) {
   let onData!: (text: string) => void, onExit!: (event: { exitCode: number }) => void;
   let paused = 0,
     resumed = 0,
@@ -58,7 +62,15 @@ function fixture(screen?: { detached: () => void }, status?: (activity: Terminal
   const terminal = new NativeTerminal(
     'claude',
     [],
-    { cwd: '.', cols: 80, rows: 24, env: {}, ...(screen ? { screen } : {}), status },
+    {
+      cwd: '.',
+      cols: 80,
+      rows: 24,
+      env: {},
+      ...(screen ? { screen } : {}),
+      status,
+      ...(keyboard === undefined ? {} : { keyboard }),
+    },
     (text, bytes) => output.push({ text, bytes }),
     () => {},
     spawn,
@@ -95,6 +107,28 @@ test('native terminal forwards exact UTF-8 data with bounded frames and pauses u
   f.data('late');
   assert.equal(f.counts().killed, 1);
   assert.equal(f.output.map((frame) => frame.text).join(''), text);
+});
+
+// Codex 0.179.0 pushes kitty flags 7; with key releases (2) on, Windows Terminal's console sends Backspace, Enter and
+// Tab as win32-input-mode records. The server TUI's requests keep only the flags Claude Code asks for.
+test('native terminal leaves disallowed kitty keyboard flags out of requests, also cut across chunks', async () => {
+  const f = fixture(undefined, undefined, 5);
+  f.data('a\x1b[>7u\x1b[?u b\x1b[=15;1u c\x1b[>');
+  f.data('31u d\x1b');
+  f.data('[<u\x1b[>4;2m e\x1b[=3');
+  f.data(';2u');
+  await delay(20);
+  assert.equal(
+    f.output.map((frame) => frame.text).join(''),
+    'a\x1b[>5u\x1b[?u b\x1b[=5;1u c\x1b[>5u d\x1b[<u\x1b[>4;2m e\x1b[=1;2u',
+  );
+  assert.ok(f.output.every((frame) => frame.bytes === Buffer.byteLength(frame.text)));
+  const plain = fixture();
+  plain.data('\x1b[>7u');
+  await delay(20);
+  assert.equal(plain.output.map((frame) => frame.text).join(''), '\x1b[>7u');
+  await f.terminal.close();
+  await plain.terminal.close();
 });
 
 // As CLI 2.1.321 reports itself through OSC 7501 once its question is answered: idle at start, working on a prompt,

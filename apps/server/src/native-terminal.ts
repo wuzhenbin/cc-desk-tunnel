@@ -117,6 +117,10 @@ const GATHER_LIMIT = 16384;
 // Keyboard modes a CLI may switch on that the screen model does not keep: the kitty keyboard protocol and xterm's
 // modifyOtherKeys.
 const KEYBOARD = /\x1b\[>(\d+)u|\x1b\[<\d*u|\x1b\[>4;(\d+)m/g;
+// A CLI's request for kitty keyboard flags, pushed (CSI > flags u) or set (CSI = flags ; mode u), and the start of one
+// cut at a chunk's end.
+const KITTY_REQUEST = /\x1b\[([>=])(\d+)(;\d+)?u/g;
+const KITTY_CUT = /\x1b(?:\[(?:[>=]\d*(?:;\d*)?)?)?$/;
 
 // OSC 7501, the Program Status Protocol (CLI 2.1.295 and later): the CLI asks the terminal whether it shows a
 // program's status, and once answered reports each change of what it is doing. The service answers for the terminal
@@ -180,6 +184,8 @@ export class NativeTerminal {
   private pending?: string[];
   private kitty = 0;
   private otherKeys = 0;
+  private keyboard?: number;
+  private keyboardTail = '';
   private status?: (activity: TerminalActivity) => void;
   private statusTail = '';
   private reported?: TerminalActivity;
@@ -195,13 +201,16 @@ export class NativeTerminal {
       screen?: { detached: () => void };
       // Told what the CLI reports it is doing, as it changes (see `programStatus`).
       status?: (activity: TerminalActivity) => void;
+      // The kitty keyboard flags the CLI may ask the client's terminal for; the others are left out of its requests.
+      keyboard?: number;
     },
     data: (text: string, bytes: number) => void,
     exit: (code: number | null) => void | Promise<void>,
     spawn: TerminalSpawner = spawnPty,
   ) {
-    const { screen, status, ...spawnOptions } = options;
+    const { screen, status, keyboard, ...spawnOptions } = options;
     this.status = status;
+    this.keyboard = keyboard;
     this.cols = options.cols;
     this.rows = options.rows;
     this.data = data;
@@ -224,7 +233,8 @@ export class NativeTerminal {
     expendable(this.process.pid);
     this.process.onData((data) => {
       if (this.exited || this.closing) return;
-      const text = this.status ? this.programStatus(data) : data;
+      const shown = this.status ? this.programStatus(data) : data;
+      const text = this.keyboard === undefined ? shown : this.limitKeyboard(shown);
       if (this.screen) {
         this.screen.write(text);
         for (const [, kitty, otherKeys] of text.matchAll(KEYBOARD)) {
@@ -236,6 +246,9 @@ export class NativeTerminal {
       else if (this.attached) this.gather(text);
     });
     this.process.onExit(({ exitCode }) => {
+      if (this.keyboardTail && !this.closing && this.attached && !this.pending)
+        this.gather(this.keyboardTail);
+      this.keyboardTail = '';
       this.flush();
       this.exited = true;
       if (process.platform === 'linux') {
@@ -272,6 +285,19 @@ export class NativeTerminal {
     const open = scanned.lastIndexOf('\x1b]7501;');
     this.statusTail = open >= end ? scanned.slice(open, open + 4096) : '';
     return text.replace(STATUS_ASKED, '');
+  }
+  // Leaves the flags not allowed out of the CLI's kitty keyboard requests; one cut at a chunk's end waits for the rest.
+  private limitKeyboard(text: string) {
+    const joined = this.keyboardTail + text;
+    const cut = KITTY_CUT.exec(joined)?.index ?? joined.length;
+    this.keyboardTail = joined.slice(cut);
+    return joined
+      .slice(0, cut)
+      .replace(
+        KITTY_REQUEST,
+        (_, kind: string, flags: string, mode = '') =>
+          `\x1b[${kind}${Number(flags) & this.keyboard!}${mode}u`,
+      );
   }
   private gather(text: string) {
     this.gathered += text;
