@@ -1,5 +1,6 @@
 import { ComposeBox, HEIGHT } from './compose.mjs';
 import { titler } from './identity.mjs';
+import { clipboardWatcher } from './clipboard.mjs';
 
 // What a terminal program may have switched on in this terminal and not switched off when the connection ended:
 // a hidden cursor, bracketed paste, focus and mouse reports, the keyboard protocols, the alternate screen.
@@ -27,9 +28,10 @@ export async function relay(
   shown = {},
   input = process.stdin,
   output = process.stdout,
-  { name, draft, key, open } = {},
+  { name, draft, key, open, copied = clipboardWatcher() } = {},
 ) {
-  const title = name ? titler(name) : (text) => text;
+  const named = name ? titler(name) : (text) => text;
+  const title = (text) => named(copied(text));
   if (name && output.isTTY) output.write(`\x1b]0;${name}\x07`);
   let finish;
   const done = new Promise((resolve) => (finish = resolve));

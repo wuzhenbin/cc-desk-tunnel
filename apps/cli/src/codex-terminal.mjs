@@ -1,10 +1,17 @@
 import { RESTORE } from './terminal.mjs';
+import { clipboardWatcher } from './clipboard.mjs';
 import { safeId } from './codex-native.mjs';
 import { execute } from './codex-shell.mjs';
 import { MAX_FRAME_BYTES } from '@cc-desk-tunnel/protocol';
 import { currentLanguage, t } from './i18n.mjs';
 
-export async function hostedChat(service, options, input = process.stdin, output = process.stdout) {
+export async function hostedChat(
+  service,
+  options,
+  input = process.stdin,
+  output = process.stdout,
+  copied = clipboardWatcher(),
+) {
   const commands = new Map();
   const { promise, resolve, reject } = Promise.withResolvers();
   let opened = false;
@@ -46,7 +53,7 @@ export async function hostedChat(service, options, input = process.stdin, output
   const outputError = (error) => reject(error);
   function screen(message) {
     wroteScreen = true;
-    output.write(message.text, (error) => {
+    output.write(copied(message.text), (error) => {
       if (error) reject(error);
       else send('ack', { bytes: message.bytes });
     });
