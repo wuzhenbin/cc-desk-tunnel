@@ -254,6 +254,21 @@ stream_max_retries = 0
     await server.close();
     await start();
     await run('-c', '--no-yolo');
+    function checkResume(request) {
+      const messages = request.input.filter((item) => item.type === 'message');
+      assert.equal(messages.at(-1).role, 'user');
+      const reminder = messages.findLastIndex(
+        (item) =>
+          item.role === 'developer' &&
+          JSON.stringify(item.content).includes('Connected client project:'),
+      );
+      assert.ok(
+        reminder >
+          messages.findLastIndex((item, i) => i < messages.length - 1 && item.role === 'user') &&
+          reminder >= 0,
+      );
+    }
+    checkResume(calls[2]);
     assert.match(JSON.stringify(calls[3].input), /User denied/);
     assert.equal(readFileSync(join(cwd, 'output'), 'utf8'), '中文');
     await run('-r', id, '--yolo');
@@ -298,6 +313,7 @@ stream_max_retries = 0
       run('-c'),
       (e) => e.code === 1 && e.stdout === '' && /400|model failure/.test(e.stderr),
     );
+    assert.match(JSON.stringify(calls[0].input), /use client_shell to write the changes/);
     for (const request of calls) {
       assert.ok(request.tools.some((t) => t.name === 'client_shell'));
       assert.ok(
@@ -402,6 +418,23 @@ stream_max_retries = 0
           assert.ok(script.stderr.includes(first.id));
           assert.equal(readFileSync(join(cwd, 'hosted-output'), 'utf8'), '中文');
           assert.ok(!existsSync(join(root, 'server', 'codex', 'empty', 'hosted-output')));
+          // The TUI may also request a title. Identify turns by their actual user input.
+          const resumedRequest = hostedCalls.find((request) =>
+            request.input.some(
+              (item) =>
+                item.role === 'user' && JSON.stringify(item.content).includes('续聊并拒绝命令'),
+            ),
+          );
+          assert.ok(resumedRequest);
+          checkResume(resumedRequest);
+          for (const request of [hostedCalls[0], resumedRequest]) {
+            const input = JSON.stringify(request.input);
+            assert.match(
+              input,
+              /read-only sandbox and approval policy describe the server filesystem only/,
+            );
+            assert.match(input, /use client_shell to write the changes/);
+          }
           for (const request of hostedCalls) {
             assert.ok(request.tools.some((tool) => tool.name === 'client_shell'));
             assert.ok(

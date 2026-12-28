@@ -7,7 +7,12 @@ import { createInterface } from 'node:readline';
 import type { WebSocket } from 'ws';
 import { codexRequest as request } from '@cc-desk-tunnel/protocol';
 import { hostedCodex } from './codex-terminal.ts';
-import { clientInstructions, clientOnlyArgs, shell } from './codex-capabilities.ts';
+import {
+  clientResumeContext,
+  clientInstructions,
+  clientOnlyArgs,
+  shell,
+} from './codex-capabilities.ts';
 import { codexWords, type Say } from './codex-words.ts';
 
 // One Tunnel service has one authenticated principal. Never accept a Codex thread ID
@@ -149,6 +154,11 @@ export function codexGateway(root: string, executable: string, limit = 8) {
         kill.unref();
         child.once('close', () => clearTimeout(kill));
       }
+      function markReady() {
+        clearTimeout(timer);
+        ready = true;
+        send('ready', { id: session.id });
+      }
       function fail(message: string) {
         if (!stopped) send('error', { message });
         stop();
@@ -228,9 +238,11 @@ export function codexGateway(root: string, executable: string, limit = 8) {
             if (!result.thread.id || (session.thread && result.thread.id !== session.thread))
               return fail(say('service:codex.threadMismatch'));
             session.thread = result.thread.id;
-            clearTimeout(timer);
-            ready = true;
-            send('ready', { id: session.id });
+            if (id === 'thread/resume')
+              return call('thread/inject_items', clientResumeContext(result.thread.id));
+            markReady();
+          } else if (id === 'thread/inject_items') {
+            markReady();
           } else if (busy && p?.threadId === session.thread) {
             if (method === 'item/completed' && p.item.type === 'agentMessage') {
               if (p.item.phase === 'commentary') send('progress', { text: p.item.text });

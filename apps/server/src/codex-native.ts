@@ -9,6 +9,7 @@ import {
   clientPlatform,
   windowsConfigResponse,
   clientInstructions,
+  clientResumeContext,
   clientOnlyArgs,
   shell,
 } from './codex-capabilities.ts';
@@ -509,6 +510,16 @@ export function nativeCodex({
       const original = binding.get(id)!;
       binding.delete(id);
       if (m.error) return stop(m.error.message);
+      if (terminal && id.startsWith('dt:bind:')) {
+        const contextId = 'dt:context:' + randomUUID();
+        binding.set(contextId, original);
+        write({
+          id: contextId,
+          method: 'thread/inject_items',
+          params: clientResumeContext(original.result.thread.id),
+        });
+        return;
+      }
       reply(original);
       return;
     }
@@ -643,9 +654,7 @@ export function nativeCodex({
     if (result?.thread) shown(result.thread);
     if (page) {
       const ids = project();
-      result.data = result.data
-        .filter((t: any) => ids.has(t.id))
-        .map((t: any) => shown({ ...t }));
+      result.data = result.data.filter((t: any) => ids.has(t.id)).map((t: any) => shown({ ...t }));
       result.readStates = null;
       result.backwardsCursor = null;
       result.nextCursor = page.next(result.nextCursor);

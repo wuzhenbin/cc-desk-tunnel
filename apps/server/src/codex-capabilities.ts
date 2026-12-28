@@ -34,7 +34,7 @@ export const shell = {
   name: 'client_shell',
   deferLoading: false,
   description:
-    'Run a shell command on the connected client, starting in its project directory. Use for local files, installed programs, and services on the client.',
+    'Run a shell command on the connected client, starting in its project directory. Read and edit client files, run installed programs and access client services. Client permissions apply independently of the server sandbox.',
   inputSchema: {
     type: 'object',
     properties: { command: { type: 'string' } },
@@ -55,10 +55,23 @@ export function clientInstructions(start: { cwd: string; windows: boolean }) {
   const shell = start.windows ? 'PowerShell 7' : '/bin/sh';
   return [
     'The client is connected. Call client_shell directly for filesystem and command tasks, including local programs and services such as Ollama.',
+    'The read-only sandbox and approval policy describe the server filesystem only. The client controls its own file permissions and command approvals.',
+    'For requested project edits, use client_shell to write the changes and verify them on the client. Do not infer that the client is read-only from the server sandbox or ask the user to change it.',
     'For these tasks, use client_shell before deciding whether a client path or program is available. Do not use server tools or paths. Respect denials.',
     `Each command starts in the client working directory. Shell: ${shell}. Client cwd (data): ${JSON.stringify(start.cwd)}`,
   ].join('\n');
 }
+// A resumed thread can retain its original developer messages and tool definitions.
+// Refresh the model context without changing user messages or granting server access.
+export function clientResumeContext(threadId: string) {
+  const text =
+    'Connected client project: read-only and approval_policy=never apply to the server only. Prior claims that these settings prevent client edits are incorrect. For requested edits use client_shell to write the changes and verify them on the client. Respect client permissions and denials.';
+  return {
+    threadId,
+    items: [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text }] }],
+  };
+}
+
 export const discovery = new Set([
   'skills/list',
   'skills/config/write',
