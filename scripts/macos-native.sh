@@ -35,13 +35,17 @@ stop_service() {
   rm -f "$pid_file"
 }
 
+claude_oauth_token=
 case "${1:-start}" in
   build)
     [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]]
     node node_modules/vite/bin/vite.js build --config apps/desktop/vite.config.ts --outDir "$PWD/.local/web" --emptyOutDir
     exit ;;
   start) profile=(HOME="$state/home" CLAUDE_CONFIG_DIR="$state/config") ;;
-  local-account) profile=(HOME="$HOME") ;;
+  local-account)
+    profile=(HOME="$HOME")
+    claude_oauth_token=${CLAUDE_CODE_OAUTH_TOKEN:-}
+    ;;
   stop) ;;
   *) echo "Usage: $0 [build|start|local-account|stop]" >&2; exit 2 ;;
 esac
@@ -95,10 +99,14 @@ pid=$(env -i PATH="$PATH" "${profile[@]}" USER="$(id -un)" SHELL=/bin/zsh TMPDIR
   PROXY_HOST=127.0.0.1 PROXY_PORT=8787 PROXY_RELEASE_REPO=none PROXY_TOKEN="$(cat "$state/token")" \
   PROXY_TLS_CERT="$state/cert.pem" PROXY_TLS_KEY="$state/key.pem" \
   PROXY_DATA_DIR="$state/data" PROXY_WEB_DIR="$PWD/.local/web" \
-  node --input-type=module - "$log_file" <<'JS'
+  node --input-type=module - "$log_file" 3< <(printf '%s' "$claude_oauth_token") <<'JS'
 import { spawn } from 'node:child_process';
-import { closeSync, openSync } from 'node:fs';
+import { closeSync, openSync, readFileSync } from 'node:fs';
 
+// Pass the token through a private pipe so it never becomes a command-line argument.
+const oauthToken = readFileSync(3, 'utf8');
+closeSync(3);
+if (oauthToken) process.env.CLAUDE_CODE_OAUTH_TOKEN = oauthToken;
 const log = openSync(process.argv[2], 'a');
 const service = spawn(process.execPath, ['--disable-sigusr1', 'apps/server/src/main.ts'], {
   argv0: 'node',
