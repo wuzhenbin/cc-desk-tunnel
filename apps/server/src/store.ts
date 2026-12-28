@@ -39,6 +39,8 @@ import type {
   Session,
   SessionEvent,
   SessionSnapshot,
+  SubagentSummary,
+  UsageLimit,
 } from '@cc-desk-tunnel/protocol';
 
 type StoredSession = SessionSnapshot & { createRequestId: string };
@@ -94,12 +96,21 @@ is not in it. Once all is well this directory can be deleted.
 // Reading a session's native state when it is opened is not use of it: these do not move it up the list.
 const stateReadings = new Set<EventPayload['type']>(['native.capabilities', 'native.metrics']);
 
-// A session as a list shows it: with how many messages wait in its queue, and whether the queue is paused.
-function queued(session: Session, queue?: MessageQueue): Session {
+// A session as a list shows it: with how many messages wait in its queue, and whether the queue is paused, and with
+// the plan quota it waits for.
+function shown(session: Session, queue?: MessageQueue, limit?: UsageLimit): Session {
   delete session.queued;
+  delete session.usageLimit;
   if (queue?.items.length) session.queued = { count: queue.items.length, paused: queue.paused };
+  if (limit) session.usageLimit = limit;
   return session;
 }
+
+// CLI 2.1.354 also sends SubagentStop for prompt suggestions, without a start,
+// a delegation or a transcript. A bare stop may finish a task, never create one.
+export const stopOnly = (agent: SubagentSummary) =>
+  agent.status === 'completed' &&
+  Object.keys(agent).every((key) => key === 'agentId' || key === 'status');
 
 export class SessionStore {
   directory: string;
@@ -108,6 +119,8 @@ export class SessionStore {
   private known = new Map<string, { record: string; createRequestId: string }>();
   // Each session's queue as last read or saved, as JSON; every read of a session reads it too.
   private queues = new Map<string, string>();
+  // The plan quota each session shows it waits for (see usage-limit.ts).
+  private limits = new Map<string, UsageLimit>();
 
   // Claude Code's configuration directory, where it keeps a directory's memory by itself (see shared-memory.ts).
   private claudeConfig?: string;
@@ -127,11 +140,26 @@ export class SessionStore {
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY, metadata TEXT NOT NULL, create_request_id TEXT UNIQUE NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS subagents (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(session_id, agent_id)
+      );
+      UPDATE subagents SET data = json_set(data, '$.status', 'unknown')
+        WHERE json_extract(data, '$.status') = 'running';
       CREATE TABLE IF NOT EXISTS queues (
         session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, data TEXT NOT NULL
       );
+      -- The sessions the service takes up again once the plan quota resets. One whose terminal the end of the service
+      -- cut off is none: the end of a terminal ends the wait. The queue of the others goes on after it.
+      CREATE TABLE IF NOT EXISTS usage_waits (
+        session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        resets_at INTEGER NOT NULL, times INTEGER NOT NULL
+      );
+      DELETE FROM usage_waits WHERE session_id IN
+        (SELECT id FROM sessions WHERE json_extract(metadata, '$.activeRun') IS NOT NULL);
       UPDATE queues SET data = json_set(data, '$.paused', json('true'))
-        WHERE json_array_length(data, '$.items') > 0 AND NOT json_extract(data, '$.paused');
+        WHERE json_array_length(data, '$.items') > 0 AND NOT json_extract(data, '$.paused')
+          AND session_id NOT IN (SELECT session_id FROM usage_waits);
       CREATE TABLE IF NOT EXISTS events (
         session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
         sequence INTEGER NOT NULL, run_id TEXT NOT NULL, data TEXT NOT NULL,
@@ -177,6 +205,8 @@ export class SessionStore {
     )
       this.database.exec('ALTER TABLE projects ADD COLUMN position INTEGER');
     this.database.prepare("INSERT OR IGNORE INTO history_meta VALUES ('id', ?)").run(randomUUID());
+    for (const { sessionId, resetsAt } of this.waits())
+      this.limits.set(sessionId, { resetsAt: new Date(resetsAt).toISOString(), continues: true });
     try {
       this.importJson();
       this.restoreUpdatedAt();
@@ -690,7 +720,7 @@ export class SessionStore {
       .all()
       .map((row) => {
         const session = sessionSchema.parse(JSON.parse(String(row.metadata)));
-        return queued(session, queues.get(session.id));
+        return shown(session, queues.get(session.id), this.limits.get(session.id));
       })
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
@@ -715,12 +745,81 @@ export class SessionStore {
     const entry = this.entry(sessionId);
     const store = this;
     return {
-      session: queued(JSON.parse(entry.record) as Session, this.queue(sessionId)),
+      session: shown(
+        JSON.parse(entry.record) as Session,
+        this.queue(sessionId),
+        this.limits.get(sessionId),
+      ),
       createRequestId: entry.createRequestId,
       get events() {
         return store.events(sessionId);
       },
     };
+  }
+
+  // Only a small index lives here. The CLI owns the messages; looking at one never changes the
+  // session's history, unread state, timestamps or native context.
+  subagents(sessionId: string) {
+    return this.database
+      .prepare('SELECT data FROM subagents WHERE session_id = ? ORDER BY rowid')
+      .all(sessionId)
+      .map((row) => JSON.parse(String(row.data)) as SubagentSummary);
+  }
+  subagent(sessionId: string, agentId: string) {
+    const row = this.database
+      .prepare('SELECT data FROM subagents WHERE session_id = ? AND agent_id = ?')
+      .get(sessionId, agentId);
+    return row && (JSON.parse(String(row.data)) as SubagentSummary);
+  }
+  saveSubagent(sessionId: string, agent: SubagentSummary) {
+    const { session } = this.get(sessionId);
+    this.database
+      .prepare(
+        'INSERT INTO subagents VALUES (?, ?, ?) ON CONFLICT(session_id, agent_id) DO UPDATE SET data=excluded.data',
+      )
+      .run(sessionId, agent.agentId, JSON.stringify(agent));
+    this.refreshSubagentCount(session);
+  }
+  // 0.3.32 recorded a completed task for each prompt suggestion. Run before serving
+  // clients, and finish all native reads before taking a write lock.
+  async pruneSubagentStops(nativeIds: (session: Session) => Promise<string[]>) {
+    if (this.database.prepare("SELECT 1 FROM migrations WHERE name = 'subagent-stops'").get())
+      return;
+    const stale = new Map<Session, SubagentSummary[]>();
+    const rows = this.database.prepare('SELECT DISTINCT session_id FROM subagents').all();
+    for (const row of rows) {
+      const id = String(row.session_id);
+      const stops = this.subagents(id).filter(stopOnly);
+      if (!stops.length) continue;
+      const { session } = this.get(id);
+      const native = new Set(await nativeIds(session));
+      const missing = stops.filter((agent) => !native.has(agent.agentId));
+      if (missing.length) stale.set(session, missing);
+    }
+    this.database.exec('BEGIN');
+    try {
+      const remove = this.database.prepare(
+        'DELETE FROM subagents WHERE session_id = ? AND agent_id = ?',
+      );
+      for (const [session, agents] of stale) {
+        for (const agent of agents) remove.run(session.id, agent.agentId);
+        this.refreshSubagentCount(session);
+      }
+      this.database.prepare("INSERT INTO migrations VALUES ('subagent-stops')").run();
+      this.database.exec('COMMIT');
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  private refreshSubagentCount(session: Session) {
+    session.subagentCount = Number(
+      this.database
+        .prepare('SELECT COUNT(*) AS n FROM subagents WHERE session_id=?')
+        .get(session.id)!.n,
+    );
+    session.subagentRevision = (session.subagentRevision ?? 0) + 1;
+    this.save(session);
   }
 
   private events(sessionId: string, after = 0, before = Number.MAX_SAFE_INTEGER) {
@@ -823,6 +922,33 @@ export class SessionStore {
         .prepare('INSERT OR REPLACE INTO queues VALUES (?, ?)')
         .run(sessionId, JSON.stringify(queue));
     this.queues.set(sessionId, JSON.stringify(queue));
+  }
+  // The sessions to be taken up once the plan quota resets, and how many times in a row each was already.
+  waits() {
+    return this.database
+      .prepare('SELECT session_id, resets_at, times FROM usage_waits')
+      .all()
+      .map((row) => ({
+        sessionId: String(row.session_id),
+        resetsAt: Number(row.resets_at),
+        times: Number(row.times),
+      }));
+  }
+  // The plan quota a session waits for, or none any more. With `times` the service takes the session up then, also
+  // after a restart; without, a terminal's CLI does, and nothing is kept.
+  saveLimit(sessionId: string, resetsAt?: number, times?: number) {
+    if (resetsAt === undefined) this.limits.delete(sessionId);
+    else
+      this.limits.set(sessionId, {
+        resetsAt: new Date(resetsAt).toISOString(),
+        ...(times === undefined ? {} : { continues: true }),
+      });
+    if (resetsAt === undefined || times === undefined)
+      this.database.prepare('DELETE FROM usage_waits WHERE session_id = ?').run(sessionId);
+    else
+      this.database
+        .prepare('INSERT OR REPLACE INTO usage_waits VALUES (?, ?, ?)')
+        .run(sessionId, resetsAt, times);
   }
   userMessage(sessionId: string, messageId: string) {
     const row = this.database
@@ -931,6 +1057,8 @@ export class SessionStore {
     const now = new Date().toISOString();
     const session: Session = {
       ...source,
+      subagentCount: undefined,
+      subagentRevision: undefined,
       id,
       title,
       device: place.device,
@@ -1109,6 +1237,7 @@ export class SessionStore {
     this.database.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);
     this.known.delete(sessionId);
     this.queues.delete(sessionId);
+    this.limits.delete(sessionId);
   }
   configure(
     sessionId: string,
@@ -1512,8 +1641,8 @@ export class SessionStore {
     return session;
   }
   private save(session: Session) {
-    // What is queued is read from the queue each time, never kept with the session.
-    const { queued: _, ...kept } = session;
+    // What is queued, and the quota waited for, are looked up each time, never kept with the session.
+    const { queued: _queued, usageLimit: _limit, ...kept } = session;
     const record = JSON.stringify(kept);
     this.database.prepare('UPDATE sessions SET metadata = ? WHERE id = ?').run(record, session.id);
     const entry = this.known.get(session.id);

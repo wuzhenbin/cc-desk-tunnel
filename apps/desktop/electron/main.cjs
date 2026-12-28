@@ -5,6 +5,7 @@ const {
   Notification,
   Tray,
   nativeImage,
+  powerMonitor,
   powerSaveBlocker,
   safeStorage,
   session,
@@ -12,6 +13,7 @@ const {
   dialog,
   shell,
   clipboard,
+  ClipboardItem,
   net,
   nativeTheme,
   protocol,
@@ -30,13 +32,14 @@ const {
 } = require('node:fs');
 const { copyFile, readFile, stat, writeFile } = require('node:fs/promises');
 const { gitBranch } = require('./git-branch.cjs');
+const { writeFiles, stillCopied } = require('./clipboard-files.cjs');
 const fileLinks = require('./file-links.cjs');
 const { asOnDisk } = require('./disk-path.cjs');
 const { openLog } = require('./client-log.cjs');
 const { hostname } = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
-const { mkdir, readdir, rmdir, unlink } = require('node:fs/promises');
+const { mkdir, readdir, rm, rmdir, unlink } = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
 let bridge;
@@ -120,12 +123,49 @@ let tried = null;
 let launcherWindow = null;
 let mainWindow = null;
 let entered = false;
+// Reload only the lost connection's renderer. Its sign-in handoff stays in this process.
+let recovering = false;
+let lastRecovery = 0;
+let recoveryPrompt = false;
+let retryOnShow = false;
+let rendererCleanup = Promise.resolve();
+function currentConnection(window) {
+  return window && mainWindow === window && !quitting && !closing && !window.isDestroyed();
+}
+function reloadConnection(window) {
+  if (!currentConnection(window)) return;
+  lastRecovery = Date.now();
+  retryOnShow = false;
+  recovering = true;
+  window.webContents.reload();
+}
+async function retryConnection(window) {
+  if (!currentConnection(window) || recoveryPrompt) return;
+  recoveryPrompt = true;
+  try {
+    const answer = await dialog.showMessageBox(window, {
+      type: 'warning',
+      message: t('desktop:error.windowExited'),
+      buttons: [t('common:retry'), t('common:cancel')],
+      cancelId: 1,
+    });
+    if (answer.response === 0) reloadConnection(window);
+    else if (currentConnection(window) && activeTray) {
+      retryOnShow = true;
+      window.hide();
+    }
+  } finally {
+    recoveryPrompt = false;
+  }
+}
 const shownWindow = () => (entered ? mainWindow : launcherWindow);
 function showWindow() {
   const window = shownWindow();
   if (!window || window.isDestroyed()) return;
   if (window.isMinimized()) window.restore();
   window.show();
+  if (entered && !recoveryPrompt && (retryOnShow || window.webContents.isCrashed()))
+    reloadConnection(window);
   window.focus();
 }
 // macOS: a click on the Dock icon while the window is hidden.
@@ -133,6 +173,12 @@ app.on('activate', showWindow);
 
 // Window preferences and the optional saved sign-in live in the user's profile, outside the install directory.
 // A connection's files are in its directory (see connections.cjs).
+// The programs that come with the client: beside it once installed, in the source tree while it is developed.
+const vendorDirectory = () =>
+  process.env.PROXY_VENDOR_DIR ??
+  (app.isPackaged ? path.join(process.resourcesPath, 'vendor') : path.join(__dirname, '../vendor'));
+const powershellPath = () =>
+  app.isPackaged ? path.join(vendorDirectory(), 'pwsh/pwsh.exe') : 'pwsh.exe';
 const own = () => {
   if (!connectionId) throw new Error(t('desktop:error.notSignedIn'));
   return connections.directory(base, connectionId);
@@ -290,6 +336,7 @@ async function panel() {
     panelFiles = {
       bridge: current,
       files: createFiles({
+        powershell: powershellPath(),
         open: () => {
           if (!current || bridge !== current) throw new Error(t('desktop:error.notConnected'));
           return current.openFiles();
@@ -331,6 +378,9 @@ handle('panel:mkdir', async (_event, target, directory) =>
 handle('panel:rename', async (_event, target, from, to) =>
   (await panel()).rename(text(target), text(from), text(to)),
 );
+handle('panel:rename-local', async (_event, from, to) => {
+  return (await panel()).renameLocal('local', texts(from), texts(to));
+});
 handle('panel:remove', async (_event, target, files) =>
   (await panel()).remove(text(target), texts(files)),
 );
@@ -347,9 +397,9 @@ handle('panel:transfer', async (event, id, request) => {
     ).transfer({
       from: { target: text(request?.from?.target), paths: texts(request?.from?.paths) },
       to: { target: text(request?.to?.target), dir: text(request?.to?.dir) },
-      conflict: ['replace', 'skip', 'resume'].includes(request?.conflict)
+      conflict: ['replace', 'skip', 'resume', 'exclusive'].includes(request?.conflict)
         ? request.conflict
-        : 'replace',
+        : 'exclusive',
       signal: controller.signal,
       progress: (report) => {
         if (!event.sender.isDestroyed()) event.sender.send('panel:progress', id, report);
@@ -368,12 +418,19 @@ handle('panel:changes', async (_event, directory) => {
   const { gitChanges } = await import(pathToFileURL(path.join(__dirname, 'proxy-bridge.mjs')).href);
   return gitChanges(text(directory));
 });
-// Dragging a file of this computer out of the panel, to the desktop or a folder window. It has to start while
-// the drag does, so it is a message, not a request.
-ipcMain.on('panel:drag', (event, file) => {
-  if (!event.senderFrame.url.startsWith('file://') || typeof file !== 'string') return;
+// Dragging files and folders of this computer out of the panel, to the desktop, a folder window or another program,
+// or onto a folder of the panel. It has to start while the drag does, so it is a message, not a request.
+ipcMain.on('panel:drag', (event, files) => {
+  if (
+    !event.senderFrame.url.startsWith('file://') ||
+    !Array.isArray(files) ||
+    !files.length ||
+    files.some((item) => typeof item !== 'string' || !path.isAbsolute(item))
+  )
+    return;
   event.sender.startDrag({
-    file,
+    file: files[0],
+    files,
     icon: nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 32 }),
   });
 });
@@ -381,6 +438,35 @@ handle('clipboard:write', (_event, text) => {
   if (typeof text !== 'string') throw new Error('Expected clipboard text');
   return clipboard.writeText(text);
 });
+// Files of this computer copied in the panel: on the system clipboard as files, which a folder window, a chat program
+// or the message box pastes.
+handle('clipboard:files', async (_event, paths, options) => {
+  if (
+    !Array.isArray(paths) ||
+    !paths.length ||
+    paths.some((item) => typeof item !== 'string' || !path.isAbsolute(item))
+  )
+    throw new Error('Expected file paths');
+  return writeFiles(paths, { clipboard, ClipboardItem, cut: options?.cut === true });
+});
+handle('clipboard:matches', (_event, receipt) => stillCopied(clipboard, receipt));
+// Files of another computer copied in the panel are fetched first, each copy into a folder of its own; a week later
+// the folder is removed at start.
+const copiedDirectory = () => path.join(own(), 'copied');
+handle('clipboard:folder', async () => {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const folder = path.join(copiedDirectory(), `${stamp}-${randomUUID().slice(0, 6)}`);
+  await mkdir(folder, { recursive: true });
+  return folder;
+});
+async function clearCopiedFiles() {
+  for (const name of await readdir(copiedDirectory()).catch(() => [])) {
+    const folder = path.join(copiedDirectory(), name);
+    const age = Date.now() - (await stat(folder).catch(() => ({ mtimeMs: Date.now() }))).mtimeMs;
+    if (age > 7 * 24 * 3600 * 1000)
+      await rm(folder, { recursive: true, force: true }).catch(() => {});
+  }
+}
 // The official sign-in page and this project's own page open in the user's browser; nothing else is handed to the
 // system.
 handle('external:open', async (event, target) => {
@@ -741,7 +827,7 @@ handle('proxy:connect', async (event, config) => {
   const generation = ++connectionGeneration;
   const previous = bridge;
   bridge = null;
-  await previous?.close();
+  await Promise.all([rendererCleanup, previous?.close(recovering)]);
   if (generation !== connectionGeneration) throw new Error('Connection cancelled');
   const {
     openProxyBridge,
@@ -749,16 +835,12 @@ handle('proxy:connect', async (event, config) => {
     mcpHub: mcpHubModule,
     BgServiceManager,
   } = await import(pathToFileURL(path.join(__dirname, 'proxy-bridge.mjs')).href);
-  const vendor =
-    process.env.PROXY_VENDOR_DIR ??
-    (app.isPackaged
-      ? path.join(process.resourcesPath, 'vendor')
-      : path.join(__dirname, '../vendor'));
+  const vendor = vendorDirectory();
   const openssh = process.env.PROXY_OPENSSH_DIR ?? path.join(vendor, 'openssh');
   const id = connectionId;
   // A connection made by the sign-in window alone (a probe) has no window of its own, and so no browser.
   const browser = id && mainWindow ? await ensureBrowser() : null;
-  const powershell = app.isPackaged ? path.join(vendor, 'pwsh/pwsh.exe') : 'pwsh.exe';
+  const powershell = powershellPath();
   const scriptDirectory = app.isPackaged
     ? path.join(process.resourcesPath, 'app.asar.unpacked/electron')
     : undefined;
@@ -945,9 +1027,16 @@ let attemptToken = '';
 // The sign-in window offers the service it was started for, the one that signs in by itself when nothing else is
 // open, or the latest one whose window is not open; with `signIn` it signs in at once. A remembered token is not
 // read there but when the sign-in starts (see `launcher:start`). A connection's window has what was handed over.
-handle('login:load', (event) =>
-  event.sender === mainWindow?.webContents && handed ? { ...handed } : null,
-);
+handle('login:load', (event) => {
+  if (event.sender !== mainWindow?.webContents || !handed) return null;
+  if (!entered) return { ...handed };
+  // Reuse the live token on reload, but respect changes to sign-in settings since the first login.
+  return {
+    ...handed,
+    remember: !!connections.loginOf(base, connectionId)?.token,
+    autoLogin: connections.autoLogin(base) === connectionId,
+  };
+});
 handle('launcher:load', (event) => {
   if (event.sender !== launcherWindow?.webContents) return {};
   const accounts = connections.accounts(base);
@@ -1047,9 +1136,27 @@ handle('launcher:start', async (event, form) => {
     // Its pages go with the window, the unseen windows Claude's pages are drawn on among them.
     void closeBrowser();
   });
-  window.webContents.on('render-process-gone', () => {
-    if (!entered && mainWindow === window)
-      endAttempt({ status: 'disconnected', error: t('desktop:error.windowExited') });
+  window.webContents.on('render-process-gone', (_event, details) => {
+    if (!currentConnection(window)) return;
+    log(`Connection renderer exited (${details.reason}, ${details.exitCode}).`);
+    if (!entered)
+      return endAttempt({ status: 'disconnected', error: t('desktop:error.windowExited') });
+    if (details.reason === 'clean-exit') return;
+    // Let the server keep the running turn across a lost renderer. Closing normally sends leave.
+    const lost = bridge;
+    bridge = null;
+    connectionGeneration++;
+    keepAwake(false);
+    // Finish clearing the old execution channel's online marker before opening the new one.
+    if (lost)
+      rendererCleanup = lost.close(true).catch(() => log('Lost renderer bridge cleanup failed.'));
+    if (Date.now() - lastRecovery < 60_000) void retryConnection(window);
+    else reloadConnection(window);
+  });
+  window.webContents.on('did-fail-load', (_event, code, _description, _url, mainFrame) => {
+    if (!mainFrame || code === -3 || !currentConnection(window)) return;
+    log(`Connection page load failed (${code}).`);
+    if (entered) void retryConnection(window);
   });
   return {};
 });
@@ -1094,7 +1201,15 @@ function endAttempt(report) {
 // How the connection's window is getting on until it has connected: the sign-in window shows it. Once connected,
 // the window is shown and the sign-in window closes; refused or failed, the window goes.
 handle('signin:report', (event, report) => {
-  if (entered || !mainWindow || event.sender !== mainWindow.webContents) return;
+  if (!mainWindow || event.sender !== mainWindow.webContents) return;
+  if (entered) {
+    if (recovering && report?.status === 'connected') {
+      recovering = false;
+      log('Connection renderer recovered.');
+    } else if (recovering && report?.status === 'disconnected')
+      log('Connection renderer could not reconnect.');
+    return;
+  }
   const text = (value) => (typeof value === 'string' ? value.slice(0, 4000) : null);
   const clean = {
     status: ['connecting', 'connected', 'disconnected'].includes(report?.status)
@@ -1123,10 +1238,7 @@ handle('login:leave', (event, error) => {
   app.quit();
 });
 handle('bg:confirmLeave', (event) =>
-  allowQuitWithBackgroundServices(
-    BrowserWindow.fromWebContents(event.sender),
-    t('desktop:bg.leaveConfirm'),
-  ),
+  allowQuit(BrowserWindow.fromWebContents(event.sender), t('desktop:bg.leaveConfirm')),
 );
 // Replaces a file whole through a flushed temporary file, so a crash or power loss in the middle of a write
 // leaves the previous content in place.
@@ -1379,9 +1491,11 @@ nativeTheme.on('updated', () => {
     if (process.platform !== 'darwin') window.setTitleBarOverlay({ ...colours, height: 40 });
   }
 });
-// The sessions this connection has running, with their folders: see `busy` in connections.cjs.
-handle('busy:set', (_event, runs) => {
+// The sessions this connection has running, with their folders: see `busy` in connections.cjs. `ending`: how many of this
+// computer's end as the program quits (see `endedByLeaving` in shared.ts), none while it is not connected.
+handle('busy:set', (_event, runs, ending) => {
   if (!connectionId) return;
+  sessionsEnding = ending ?? {};
   connections.mark(
     base,
     connectionId,
@@ -1493,17 +1607,24 @@ const updater = require('./desktop-updater.cjs').applicationUpdater({
 });
 handle('update:cancel', () => updater.cancel());
 handle('update:install', async (event, version) => {
-  if (!(await allowQuitWithBackgroundServices(BrowserWindow.fromWebContents(event.sender)))) {
+  if (!(await allowQuit(BrowserWindow.fromWebContents(event.sender)))) {
     return { cancelled: true };
   }
-  return updater.install(version, {
-    bridge: lastBridge,
-    report(step) {
-      if (event.sender.isDestroyed()) return;
-      if (step.reason !== undefined) step = { ...step, reason: words.say(step.reason) };
-      event.sender.send('update:progress', step);
-    },
-  });
+  let installed;
+  try {
+    installed = await updater.install(version, {
+      bridge: lastBridge,
+      report(step) {
+        if (event.sender.isDestroyed()) return;
+        if (step.reason !== undefined) step = { ...step, reason: words.say(step.reason) };
+        event.sender.send('update:progress', step);
+      },
+    });
+    return installed;
+  } finally {
+    // Without the upgrade the program stays, and quitting it later is asked about anew.
+    if (!installed || installed.cancelled) quitConfirmed = false;
+  }
 });
 ipcMain.on('update:ready', (event) => {
   if (BrowserWindow.fromWebContents(event.sender)) updater.onRendererReady?.();
@@ -1632,6 +1753,7 @@ function enter() {
   const window = mainWindow;
   log(`Client ${app.getVersion()} signed in as connection ${connectionId}.`);
   void clearPastedPictures();
+  void clearCopiedFiles();
   controlServer?.close();
   controlServer = connections.listen(base, connectionId, {
     // Brought to the front although another process asked: the system lets a window in front take the focus.
@@ -1640,7 +1762,8 @@ function enter() {
       mainWindow?.setAlwaysOnTop(true);
       mainWindow?.setAlwaysOnTop(false);
     },
-    quit: () => void confirmAndQuit(),
+    // An upgrade asks this of the other connections and is not held up by their sessions, only by services.
+    quit: () => void confirmAndQuit(shownWindow(), {}),
   });
   takeShared();
   present(window);
@@ -1689,7 +1812,7 @@ function attend(window) {
   refreshTray = buildMenu;
   window.on('close', (event) => {
     if (quitting || !closeToTray()) {
-      if (!quitConfirmed && (bgManager?.runningCount() ?? 0) > 0) {
+      if (!quitConfirmed && endedByQuitting().length) {
         event.preventDefault();
         void confirmAndQuit(window);
         return;
@@ -1755,6 +1878,8 @@ app.whenReady().then(async () => {
       })
       .catch((error) => log(`ccdt command not linked: ${error.message}`));
   setInterval(takeShared, 2000);
+  // A system that shuts down is not held up by a question (macOS and Linux; Windows ends the program without asking it).
+  powerMonitor.on('shutdown', () => (quitConfirmed = true));
   applicationMenu();
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
     callback(false),
@@ -1770,15 +1895,26 @@ let quitConfirmed = false;
 let confirmingQuit = null;
 // The connection's window is closing: its page, which goes with it, has not signed out.
 let closing = false;
-async function allowQuitWithBackgroundServices(
+// What the page last said of the sessions that quitting ends.
+let sessionsEnding = {};
+// What quitting ends, a line for each kind; nothing to ask about where there is none.
+function endedByQuitting({ working, waiting } = sessionsEnding) {
+  const services = bgManager?.runningCount() ?? 0;
+  return [
+    services > 0 && t('desktop:bg.quitQuestion', { count: services }),
+    working > 0 && t('desktop:bg.quitWorking', { count: working }),
+    waiting > 0 && t('desktop:bg.quitWaiting', { count: waiting }),
+  ].filter(Boolean);
+}
+async function allowQuit(
   parentWindow = shownWindow(),
   confirmLabel = t('desktop:bg.quitConfirm'),
+  sessions = sessionsEnding,
 ) {
-  if (quitConfirmed || (bgManager?.runningCount() ?? 0) === 0) return true;
+  const ended = endedByQuitting(sessions);
+  if (quitConfirmed || !ended.length) return true;
   if (confirmingQuit) return confirmingQuit;
   confirmingQuit = (async () => {
-    const count = bgManager?.runningCount() ?? 0;
-    if (count === 0) return true;
     const targetWindow =
       parentWindow && !parentWindow.isDestroyed() && parentWindow.isVisible()
         ? parentWindow
@@ -1789,7 +1925,7 @@ async function allowQuitWithBackgroundServices(
       defaultId: 0,
       cancelId: 1,
       noLink: true,
-      message: t('desktop:bg.quitQuestion', { count }),
+      message: ended.join('\n'),
     };
     const { response } = targetWindow
       ? await dialog.showMessageBox(targetWindow, options)
@@ -1804,15 +1940,16 @@ async function allowQuitWithBackgroundServices(
   });
   return confirmingQuit;
 }
-async function confirmAndQuit(parentWindow = shownWindow()) {
-  if (await allowQuitWithBackgroundServices(parentWindow)) {
+async function confirmAndQuit(parentWindow = shownWindow(), sessions = sessionsEnding) {
+  if (await allowQuit(parentWindow, undefined, sessions)) {
+    quitConfirmed = true;
     app.quit();
     return true;
   }
   return false;
 }
 app.on('before-quit', (event) => {
-  if (!quitConfirmed && (bgManager?.runningCount() ?? 0) > 0) {
+  if (!quitConfirmed && endedByQuitting().length) {
     event.preventDefault();
     void confirmAndQuit();
     return;

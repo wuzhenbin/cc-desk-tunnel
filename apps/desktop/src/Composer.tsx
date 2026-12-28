@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import type { DraftStore } from './drafts.ts';
 import type { CSSProperties, ReactNode } from 'react';
 import {
+  AppWindow,
   ArrowUp,
   Folder,
   Laptop,
@@ -99,6 +100,7 @@ export default function Composer({
   enqueue,
   queueKey,
   enterQueues,
+  terminalControl,
   queuePanel,
   pending,
   takeBack,
@@ -155,6 +157,7 @@ export default function Composer({
   queueKey: string;
   // While a run goes on, Enter and the send button queue the draft, and the queue key and a hold send it at once.
   enterQueues: boolean;
+  terminalControl?: ReactNode;
   queuePanel: ReactNode;
   // Continues an interrupted turn or a paused queue when the draft is empty.
   resume?: () => void;
@@ -415,6 +418,13 @@ export default function Composer({
             <span>{branch}</span>
           </span>
         )}
+        {native &&
+          (terminalControl || (
+            <span className="chip surface-chip sdk" title={t('session:composer.surfaceSdk')}>
+              <AppWindow />
+              <span>SDK</span>
+            </span>
+          ))}
         {runningBg && runningBg.length > 0 && onOpenBg && (
           <button
             type="button"

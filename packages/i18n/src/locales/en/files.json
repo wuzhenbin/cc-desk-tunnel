@@ -10,11 +10,28 @@
     "many_other": "Delete these {{count}} items?"
   },
   "preview": "Preview",
+  "previewPane": "Preview pane",
   "openEditor": "Open in editor",
   "reveal": "Show in folder",
   "download": "Download…",
+  "cut": "Cut",
   "copy": "Copy",
   "paste": "Paste",
+  "move": {
+    "duplicate": "Several items are named “{{name}}”. Transfer them separately.",
+    "copyInto": "Cannot copy an item onto itself or into a subfolder of itself",
+    "kept": "Could not move directly. Copied instead and kept the originals.",
+    "expired": "The clipboard changed. Cut or copy again.",
+    "exists": "“{{name}}” is already in that folder; nothing was moved",
+    "into": "A folder cannot be moved into itself"
+  },
+  "clip": {
+    "copied": "Copied. Paste it in any program",
+    "fetching": "Fetching to paste: {{name}}",
+    "folderElsewhere": "Download a folder of another computer first",
+    "tooLarge": "Download files over {{size}} first",
+    "failed": "Couldn’t put it on the clipboard: {{error}}"
+  },
   "copyPath": "Copy path",
   "upload": "Upload…",
   "refresh": "Refresh",
@@ -148,5 +165,17 @@
       "stopped": "Stopped",
       "exitCode": "Exit {{code}}"
     }
+  },
+  "side": {
+    "panels": "Panels",
+    "newTab": "New tab",
+    "running": "{{count}} running",
+    "address": "Type an address or a file path",
+    "open": "Open",
+    "recent": "Recent",
+    "newPage": "A new page",
+    "noneRunning": "None running",
+    "file": "File",
+    "page": "Page"
   }
 }

@@ -1,9 +1,14 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { hostname } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { FORCED_UPGRADE_SINCE, projectOf } from '@cc-desk-tunnel/protocol';
+import {
+  FORCED_UPGRADE_SINCE,
+  MAX_FRAME_BYTES,
+  MESSAGE_LIMIT,
+  projectOf,
+} from '@cc-desk-tunnel/protocol';
 import { upgradeService } from '../../desktop/electron/service-upgrade.mjs';
 import { Config, hostOf, sameService, serviceKey } from './config.mjs';
 import { Service, proxyFor } from './connection.mjs';
@@ -25,7 +30,7 @@ import { mcpCommand } from './mcp.mjs';
 import { memoryCommand, sessionMemoryLine } from './memory.mjs';
 import { devicesCommand } from './devices.mjs';
 import { FIRST_UPGRADABLE, download, install } from './upgrade.mjs';
-import { EXIT } from './agent.mjs';
+import { EXIT, said, sameDirectory } from './agent.mjs';
 import { configureSession, permissionMode } from './permissions.mjs';
 import { serveAcp } from './acp.mjs';
 import { failureText, t, useLanguage, wordsOf } from './i18n.mjs';
@@ -33,6 +38,7 @@ import {
   answer,
   approve,
   deny,
+  limitOf,
   logs,
   mute,
   printTask,
@@ -67,13 +73,6 @@ const newer = (update) =>
       ? t('cli:update.manual', { version: update.latest })
       : undefined;
 
-// The session's project directory as the desktop client records it, compared without the case on Windows.
-const sameDirectory = (a, b) => {
-  const normal = (path) => resolve(path).replace(/[\\/]+$/, '');
-  return process.platform === 'win32'
-    ? normal(a).toLowerCase() === normal(b).toLowerCase()
-    : normal(a) === normal(b);
-};
 const newest = (sessions) => sessions.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 const when = (time) => {
   const date = new Date(time);
@@ -91,7 +90,7 @@ const using = (run) =>
     ? t('cli:using.window')
     : `${t(`cli:using.${['working', 'waiting'].includes(run.activity) ? run.activity : 'idle'}`)}${run.holder ? ` · ${run.holder}` : ''}`;
 const status = (session) =>
-  `${session.activeRun ? ` [${using(session.activeRun)}]` : ''}${session.muted ? ` ${dim(t('cli:sessions.muted'))}` : ''}`;
+  `${session.activeRun ? ` [${using(session.activeRun)}]` : ''}${session.usageLimit?.continues ? ` [${t('cli:sessions.limited')}]` : ''}${session.muted ? ` ${dim(t('cli:sessions.muted'))}` : ''}`;
 
 async function readSecret(prompt) {
   const input = process.stdin;
@@ -699,9 +698,11 @@ async function show(config, values, service, session, fresh) {
   };
   // Windows sends SIGHUP when the console window is closed, and waits a few seconds before ending the process. On
   // Linux and macOS the terminal is gone with the window, and writing to it or reading from it fails, at times
-  // before the signal arrives: that is the window closing too.
-  process.once('SIGHUP', close);
-  process.once('SIGTERM', close);
+  // before the signal arrives: that is the window closing too. The signal may come more than once, from the terminal
+  // program and again as the shell that started ccdt ends: the later ones are taken too, or they would end ccdt before
+  // the service has heard to end the terminal.
+  process.on('SIGHUP', close);
+  process.on('SIGTERM', close);
   for (const stream of [process.stdin, process.stdout]) stream.on('error', close);
   // A title of ccdt's own, with the service's name in front where it has one.
   const named = (title) => (service.identity ? `${service.identity.name} · ${title}` : title);
@@ -976,6 +977,7 @@ function agentContext(config, values) {
       try {
         const service = await signIn(config, values, true, tunnel);
         made.add(service);
+        void service.closed.then(() => made.delete(service));
         return service;
       } catch (error) {
         throw Object.assign(error, { exit: error.exit ?? EXIT.connection });
@@ -1019,16 +1021,36 @@ async function agentCommand(config, values, command, rest) {
     await context.done();
   }
 }
-async function commandFor(context, values, command, rest) {
+
+// Bound the raw input as it arrives, then apply the protocol's character limit after trimming.
+async function readPipedText(text, input) {
+  if (text.trim() || input.isTTY) return text;
+  const tooLong = () => said(t('cli:task.pipeTooLong', { limit: MESSAGE_LIMIT }));
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of input) {
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > MAX_FRAME_BYTES) throw tooLong();
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  const message = Buffer.concat(chunks).toString('utf8').trim();
+  if (message.length > MESSAGE_LIMIT) throw tooLong();
+  return message;
+}
+
+export async function commandFor(context, values, command, rest, input = process.stdin) {
   if (values.print) {
-    let prompt = [command, ...rest].filter((word) => word !== undefined).join(' ');
-    if (!prompt.trim() && !process.stdin.isTTY) {
-      for await (const chunk of process.stdin) prompt += chunk;
-    }
+    const prompt = await readPipedText(
+      [command, ...rest].filter((word) => word !== undefined).join(' '),
+      input,
+    );
     return await printTask(context, values, prompt);
   }
   const [ref, ...words] = rest;
-  if (command === 'tell') return await tell(context, values, ref, words.join(' '));
+  if (command === 'tell') {
+    if (!ref?.trim()) throw said(t('cli:session.idNeeded'));
+    return await tell(context, values, ref, await readPipedText(words.join(' '), input));
+  }
   if (command === 'deny') return await deny(context, values, ref, words.join(' '));
   if (command === 'answer') return await answer(context, values, ref, words);
   return await AGENT_COMMANDS[command](context, values, ref);
@@ -1357,6 +1379,7 @@ export async function main(argv) {
                     ? 'background'
                     : 'running',
             ...(session.muted ? { muted: true } : {}),
+            ...limitOf(session),
             updated_at: session.updatedAt,
           })),
         )}\n`,

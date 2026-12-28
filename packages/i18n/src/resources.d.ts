@@ -101,13 +101,15 @@ export type Resources = {
       noReset: '重置时间未提供';
       period_other: '本周期 {{n}} 次请求 · {{tokens}} tokens · 等价 {{cost}}';
       measured: '更新于 {{time}}';
+      changed: '最近变化于 {{time}}';
       help: '额度怎么算、怎么省';
       periodLog: '查看本周期的调用日志';
       noWindows: 'Claude Code 没有返回额度。';
       notProvided: '当前账号未提供订阅额度';
       waiting: '正在读取额度';
       poll: '运行中每分钟读取一次额度';
-      pollDetail: '各会话、各设备共用这一次读取；关闭后只记录回复里自带的额度，上方的刷新照常读取';
+      pollDetail: '各会话、各设备共用这一次读取；关闭后只记录回复里自带的额度，仍可手动刷新';
+      pollToken: 'Setup token 不能主动查询额度，额度随 Claude 的回复更新';
     };
     stat: {
       tokens: 'Token 用量';
@@ -227,7 +229,6 @@ export type Resources = {
   };
   browser: {
     title: '浏览器';
-    toFiles: '回到文件';
     help: '内置浏览器：说明';
     address: '搜索或输入网址';
     tab: {
@@ -285,6 +286,9 @@ export type Resources = {
     };
     dialog: {
       ok: '确定';
+      says: '{{host}} 显示';
+      page: '此网页显示';
+      waiting: '网页弹窗在等待回应';
     };
     leave: {
       message: '要离开此页面吗？';
@@ -467,8 +471,8 @@ export type Resources = {
   };
   cli: {
     help: {
-      main: 'ccdt：在自己的终端里使用 CC Desk Tunnel 服务端上的原版 Claude Code，与图形客户端共用会话。\n\n用法：\n  ccdt                   接着当前目录这个项目最近的会话；没有就新建\n  ccdt -r                从当前项目的会话里选一个打开（加 --all 从全部会话里选）\n  ccdt new [标题]        在当前目录新建会话\n  ccdt sessions [--all]  列出当前项目的会话；--all 列出全部；--json 输出 JSON\n  ccdt online            不开终端，让这台电脑保持在线，Claude 可以在这里执行命令、留后台服务；\n                         断线自动重连，Ctrl+C 结束。无图形界面的服务器上可放到后台运行\n  ccdt forward           端口转发：列出；add <端口> <地址> [名称] 添加，remove 删除，on|off 开关；\n                         添加和打开须在终端里确认\n  ccdt mcp               本机 MCP：list 列出，get 查看，add|add-json 添加，remove 删除，enable|disable 开关；\n                         写法同 claude mcp，修改后即时生效\n  ccdt memory            当前项目的记忆：单独一份还是和哪些项目共用；--json 输出 JSON。\n                         link <项目> 关联到另一个项目的记忆，unlink 取消关联，\n                         use <项目|default> --session <会话> 让一个会话用别的项目的记忆\n  ccdt devices           你的各台电脑：名字、主机名、是否在线、Claude 连接用的主机名；--json 输出 JSON。\n                         rename <电脑> <名字> 起名，rename <电脑> 不写名字时恢复为主机名\n  ccdt usage [--here]    订阅额度与调用统计；--here 只统计这台电脑\n  ccdt account           Claude 账号：当前用订阅还是 API key；api-key 添加或更换 API key，\n                         api-key remove 删除，use subscription|api-key 切换；--json 输出 JSON\n  ccdt config            查看和修改设置：在终端里用方向键逐项选择\n  ccdt config 名称 [值]  查看或修改一项，供脚本使用；值写 default 恢复默认\n  ccdt server            已登录的服务端：选一个作为默认连接的，或登录新的\n  ccdt login [wss 地址]  登录服务端；不写地址时从图形客户端保存的里选。--fingerprint 证书指纹，\n                         --token-stdin 从标准输入读凭据，--no-save 不保存\n  ccdt logout            退出一个服务端（登录了几个时先选），其他的不受影响\n  ccdt open <会话 ID>    按 ID 打开（ID 可只写开头几位），供脚本使用\n  ccdt upgrade [--yes]   升级服务端（升级前会问；--yes 不问），再把 ccdt 换成与服务端相同的版本；\n                         有会话正在运行时会说明，可以选择强行升级（--force 不问）\n  ccdt upgrade --check   只检查有没有新版本\n  ccdt --version         版本，须与服务端相同\n\n供程序和其他 agent 使用（写法同 claude -p；详见 ccdt help agents）：\n  ccdt -p "任务"         在当前目录的项目里新建会话、发出任务，这一轮结束后输出 Claude 的回复\n                         -c 接最近的会话，-r <会话> 接指定的会话，--bg 发出后立即返回，\n                         --queue 排进队列，等前面的做完再作为新的一轮发出\n  ccdt status <会话>     在做什么、在等什么、任务清单做到哪\n  ccdt tell <会话> "…"   追加指示：运行中就加进正在进行的这一轮；--queue 改为排队\n  ccdt wait <会话>       等到这一轮结束，或 Claude 等人批准、回答\n  ccdt approve|deny <会话>  批准或拒绝 Claude 等待的请求，再等到它下次停下；ccdt answer <会话> "答案" 回答提问\n  ccdt logs <会话>       最近的对话和工具调用\n  ccdt stop <会话>       停止正在进行的这一轮；会话开在 ccdt 终端里时关闭终端\n  ccdt mute|unmute <会话>  免打扰：各窗口不提醒、插件不推送这个会话；unmute 恢复\n  ccdt acp               作为 ACP（Agent Client Protocol）agent 运行，供 Zed、JetBrains、acpx 等接入\n\n选项：\n  -s                     先选服务端，再做后面的事，如 ccdt -s -r\n  --server <名称>        直接指定服务端：图形客户端里的连接名、主机名或地址，写出能区分的一段即可\n  --compose              本次一开始就打开本地输入框；一直如此：ccdt config ccdt.composeOpen on\n  --no-compose           本次不用本地输入框，打开键照常交给 Claude Code；一直不用：ccdt config ccdt.compose off\n不指定服务端时连接上一次连接的服务端。\n\n终端里：\n  Ctrl+]                 在底部打开本地输入框：在本机写好整条消息，打字不用等网络，上方 Claude Code 照常显示；\n                         Enter 发出，再按一次收起。换成 F2：ccdt config ccdt.compose f2\n\n用法和本地的 claude 一样：窗口开着它就一直运行，断网会自动接回；退出 Claude Code 或关掉窗口就结束。\n\n本地分支：--yolo / --dangerously-skip-permissions 将终端或 -p 任务设为 bypassPermissions。模式保存在会话中，使用 --permission-mode default 切回手动审批。';
-      agents: 'ccdt 供程序和其他 agent 使用：把任务交给服务端上的 Claude Code，跟进到它完成。\n会话和图形客户端里的是同一个：窗口里能看到它在做什么，也能插话、批准。\n\n派发（写法同 claude -p）：\n  ccdt -p "任务" [选项]\n    默认在当前目录的项目里新建会话；-c 接这个项目最近的会话；-r <会话> 接指定会话\n    --bg                    发出后立即返回会话 ID，不等结果\n    --queue                 排进会话的队列：前面的这一轮（和排着的）做完后作为新的一轮发出，\n                            等的就是它那一轮；会话空闲、队列为空时立即发出\n    --output-format text|json|stream-json   默认 text：只输出 Claude 最后的回复；\n                            stream-json 逐行输出文字、思考、工具调用与结果、状态\n    --permission-mode auto|default|plan|acceptEdits|bypassPermissions\n    --model <模型>  --effort low|medium|high|xhigh|max  --title <标题>\n    --timeout <秒>          最多等这么久；到时仍在运行就返回（退出码 6）\n  任务也可以从标准输入传入：echo "任务" | ccdt -p\n\n跟进（<会话> 写会话 ID，可只写开头几位）：\n  ccdt status <会话> [--json]     在做什么、在等什么、任务清单做到哪\n  ccdt wait <会话> [--timeout 秒] [--output-format …]   等到这一轮结束或需要人处理\n  ccdt tell <会话> "补充"          追加指示；Claude 正在做时加进这一轮，用来中途纠偏；\n                                  加 --queue 改为排队，等这一轮做完再发\n  ccdt approve <会话> [--mode auto|acceptEdits|default]   批准请求；--mode 只用于计划\n  ccdt deny <会话> ["意见"]        拒绝；对计划，意见是让它怎么改\n  ccdt answer <会话> "答案1" ["答案2" …]   按顺序回答 Claude 的提问；多选用逗号隔开\n  ccdt logs <会话> [--last N] [--json]   最近 N 条（默认 20）对话和工具调用\n  ccdt stop <会话>                停止这一轮；会话开在 ccdt 终端里时关闭终端\n  ccdt mute|unmute <会话>         免打扰或恢复：派发的会话不想打扰人时用\n  ccdt sessions [--all] --json    列出会话\n\n本机 MCP（写法同 claude mcp，非交互即可执行，改完即时生效）：\n  ccdt mcp list [--json] [--server <名称>]        列出这台电脑配置的 MCP（密钥已打码）\n  ccdt mcp get <名称> [--json] [--server <名称>]  查看一项配置（密钥已打码）\n  ccdt mcp add [选项] <名称> <命令|URL> [-- 参数…]  添加：-t stdio|http|sse、-e KEY=VAL、-H "K: V"、--cwd、--server、--all-services\n  ccdt mcp add-json [--server <名称>|--all-services] <名称> <JSON|->  用 JSON 添加（- 表示从标准输入读）\n  ccdt mcp remove <名称>                          删除\n  ccdt mcp enable|disable [--server <名称>|--all-services] <名称>     开关\n  新加的默认只给当前服务端用，enable/disable 默认只改当前服务端；--server 指定服务端，--all-services 给所有服务端。\n\nACP：会说 Agent Client Protocol 的编辑器和 agent（Zed、JetBrains、acpx 等）把 ccdt acp 配成 agent 命令即可，\n会话就在启动它的目录对应的项目里。\n\n退出码：0 完成（或 --bg 已发出）；2 在等批准、回答或终端里的确认；3 失败；4 已停止（排着的消息因队列暂停或被撤回而没发出也是 4）；5 连不上或未登录；\n6 到 --timeout 时仍在运行；1 其他错误。结果在标准输出，说明和下一步该怎么做在标准错误。\n\njson 结果：{"session_id","state","result","is_error","approval"?,"queued"?}。state 为 completed、background（这一轮\n结束，后台任务还在运行，完成后 Claude 会自动接着做）、awaiting_approval、awaiting_answer、awaiting_terminal（ccdt 终端在等确认）、\nfailed、cancelled、running，以及 --queue 时的 queue_paused（队列暂停，这条还排着）、withdrawn（被撤回）。\nqueued 是会话队列里还排着的：{"count","paused"}，ccdt status --json 里也有。\napproval 说明在等什么：{"kind":"tool","tool","input","reason"?}、{"kind":"plan","plan"}\n或 {"kind":"question","questions":[{"question","options","multiSelect"}]}。\n\n审批：Claude 请求批准或提问时，ccdt -p 和 ccdt wait 停下来，交给调用方用 approve、deny、answer 处理。\n这三个命令回复后像 ccdt -p 一样接着等、输出结果、退出码相同，等待期间提供这台电脑的执行通道；\n加 --bg 只回复不等（之后命令要在这台电脑上运行时，需图形客户端或 ccdt online 开着）。\n图形客户端里同时也能处理，谁先回答算谁的。要少被问，派发时带 --permission-mode。\n\n会话开在 ccdt 终端里时：tell、-p -r 和 acp 像在终端里输入一样发进去（Claude 正在做时加进这一轮），\nwait 等到 Claude 说完；终端在等确认时返回 awaiting_terminal，要在终端里处理。\n\n用法提示：\n- 任务长时，把 ccdt -p 放进你自己的后台任务里跑，它结束时你就会得知；或用 --bg 发出，之后 ccdt wait。\n- Claude 在哪台电脑上执行命令：会话所在的那台，新建的会话就是运行 ccdt 的这台。\n  ccdt -p 等待期间自己提供这台电脑的执行通道；用 --bg 发出后，要有图形客户端或 ccdt online 开着。\n- 从服务端发到这台电脑的命令里，ccdt 默认用那个服务端（不改用户的默认服务端）；没有登录那个服务端时会报错，用 --server 指定。\n\n本地分支：--yolo / --dangerously-skip-permissions 将终端或 -p 任务设为 bypassPermissions。模式保存在会话中，使用 --permission-mode default 切回手动审批。';
+      main: 'ccdt：在自己的终端里使用 CC Desk Tunnel 服务端上的原版 Claude Code，与图形客户端共用会话。\n\n用法：\n  ccdt                   接着当前目录这个项目最近的会话；没有就新建\n  ccdt -r                从当前项目的会话里选一个打开（加 --all 从全部会话里选）\n  ccdt new [标题]        在当前目录新建会话\n  ccdt sessions [--all]  列出当前项目的会话；--all 列出全部；--json 输出 JSON\n  ccdt online            不开终端，让这台电脑保持在线，Claude 可以在这里执行命令、留后台服务；\n                         断线自动重连，Ctrl+C 结束。无图形界面的服务器上可放到后台运行\n  ccdt forward           端口转发：列出；add <端口> <地址> [名称] 添加，remove 删除，on|off 开关；\n                         添加和打开须在终端里确认\n  ccdt mcp               本机 MCP：list 列出，get 查看，add|add-json 添加，remove 删除，enable|disable 开关；\n                         写法同 claude mcp，修改后即时生效\n  ccdt memory            当前项目的记忆：单独一份还是和哪些项目共用；--json 输出 JSON。\n                         link <项目> 关联到另一个项目的记忆，unlink 取消关联，\n                         use <项目|default> --session <会话> 让一个会话用别的项目的记忆\n  ccdt devices           你的各台电脑：名字、主机名、是否在线、Claude 连接用的主机名；--json 输出 JSON。\n                         rename <电脑> <名字> 起名，rename <电脑> 不写名字时恢复为主机名\n  ccdt usage [--here]    订阅额度与调用统计；--here 只统计这台电脑\n  ccdt account           Claude 账号：当前用订阅还是 API key；api-key 添加或更换 API key，\n                         api-key remove 删除，use subscription|api-key 切换；--json 输出 JSON\n  ccdt config            查看和修改设置：在终端里用方向键逐项选择\n  ccdt config 名称 [值]  查看或修改一项，供脚本使用；值写 default 恢复默认\n  ccdt server            已登录的服务端：选一个作为默认连接的，或登录新的\n  ccdt login [wss 地址]  登录服务端；不写地址时从图形客户端保存的里选。--fingerprint 证书指纹，\n                         --token-stdin 从标准输入读凭据，--no-save 不保存\n  ccdt logout            退出一个服务端（登录了几个时先选），其他的不受影响\n  ccdt open <会话 ID>    按 ID 打开（ID 可只写开头几位），供脚本使用\n  ccdt upgrade [--yes]   升级服务端（升级前会问；--yes 不问），再把 ccdt 换成与服务端相同的版本；\n                         有会话正在运行时会说明，可以选择强行升级（--force 不问）\n  ccdt upgrade --check   只检查有没有新版本\n  ccdt --version         版本，须与服务端相同\n\n供程序和其他 agent 使用（写法同 claude -p；详见 ccdt help agents）：\n  ccdt -p "任务"         在当前目录的项目里新建会话、发出任务，这一轮结束后输出 Claude 的回复\n                         -c 接最近的会话，-r <会话> 接指定的会话，--bg 发出后立即返回，\n                         --queue 排进队列，等前面的做完再作为新的一轮发出\n  ccdt status <会话>     在做什么、在等什么、任务清单做到哪\n  ccdt tell <会话> "…"   追加指示，运行中就加进这一轮。可通过管道传入内容，加 --queue 改为排队\n  ccdt wait <会话>       等到这一轮结束，或 Claude 等人批准、回答\n  ccdt approve|deny <会话>  批准或拒绝 Claude 等待的请求，再等到它下次停下；ccdt answer <会话> "答案" 回答提问\n  ccdt logs <会话>       最近的对话和工具调用\n  ccdt stop <会话>       停止正在进行的这一轮；会话开在 ccdt 终端里时关闭终端\n  ccdt mute|unmute <会话>  免打扰：各窗口不提醒、插件不推送这个会话；unmute 恢复\n  ccdt acp               作为 ACP（Agent Client Protocol）agent 运行，供 Zed、JetBrains、acpx 等接入\n\n选项：\n  -s                     先选服务端，再做后面的事，如 ccdt -s -r\n  --server <名称>        直接指定服务端：图形客户端里的连接名、主机名或地址，写出能区分的一段即可\n  --compose              本次一开始就打开本地输入框；一直如此：ccdt config ccdt.composeOpen on\n  --no-compose           本次不用本地输入框，打开键照常交给 Claude Code；一直不用：ccdt config ccdt.compose off\n不指定服务端时连接上一次连接的服务端。\n\n终端里：\n  Ctrl+]                 在底部打开本地输入框：在本机写好整条消息，打字不用等网络，上方 Claude Code 照常显示；\n                         Enter 发出，再按一次收起。换成 F2：ccdt config ccdt.compose f2\n\n用法和本地的 claude 一样：窗口开着它就一直运行，断网会自动接回；退出 Claude Code 或关掉窗口就结束。\n\n本地分支：--yolo / --dangerously-skip-permissions 将终端或 -p 任务设为 bypassPermissions。模式保存在会话中，使用 --permission-mode default 切回手动审批。';
+      agents: 'ccdt 供程序和其他 agent 使用：把任务交给服务端上的 Claude Code，跟进到它完成。\n会话和图形客户端里的是同一个：窗口里能看到它在做什么，也能插话、批准。\n\n派发（写法同 claude -p）：\n  ccdt -p "任务" [选项]\n    默认在当前目录的项目里新建会话；-c 接这个项目最近的会话；-r <会话> 接指定会话\n    --bg                    发出后立即返回会话 ID，不等结果\n    --queue                 排进会话的队列：前面的这一轮（和排着的）做完后作为新的一轮发出，\n                            等的就是它那一轮；会话空闲、队列为空时立即发出\n    --output-format text|json|stream-json   默认 text：只输出 Claude 最后的回复；\n                            stream-json 逐行输出文字、思考、工具调用与结果、状态\n    --permission-mode auto|default|plan|acceptEdits|bypassPermissions\n    --model <模型>  --effort low|medium|high|xhigh|max  --title <标题>\n    --timeout <秒>          最多等这么久；到时仍在运行就返回（退出码 6）\n  任务也可以从标准输入传入：echo "任务" | ccdt -p\n\n跟进（<会话> 写会话 ID，可只写开头几位）：\n  ccdt status <会话> [--json]     在做什么、在等什么、任务清单做到哪\n  ccdt wait <会话> [--timeout 秒] [--output-format …]   等到这一轮结束或需要人处理\n  ccdt tell <会话> "补充"          追加指示；Claude 正在做时加进这一轮，用来中途纠偏；\n                                  加 --queue 改为排队，等这一轮做完再发。\n                                  多行内容请通过标准输入传入，例如 cat notes.txt | ccdt tell ab12cd34\n  ccdt approve <会话> [--mode auto|acceptEdits|default]   批准请求；--mode 只用于计划\n  ccdt deny <会话> ["意见"]        拒绝；对计划，意见是让它怎么改\n  ccdt answer <会话> "答案1" ["答案2" …]   按顺序回答 Claude 的提问；多选用逗号隔开\n  ccdt logs <会话> [--last N] [--json]   最近 N 条（默认 20）对话和工具调用\n  ccdt stop <会话>                停止这一轮；会话开在 ccdt 终端里时关闭终端；在等额度重置时，取消自动继续\n  ccdt mute|unmute <会话>         免打扰或恢复：派发的会话不想打扰人时用\n  ccdt sessions [--all] --json    列出会话\n\n本机 MCP（写法同 claude mcp，非交互即可执行，改完即时生效）：\n  ccdt mcp list [--json] [--server <名称>]        列出这台电脑配置的 MCP（密钥已打码）\n  ccdt mcp get <名称> [--json] [--server <名称>]  查看一项配置（密钥已打码）\n  ccdt mcp add [选项] <名称> <命令|URL> [-- 参数…]  添加：-t stdio|http|sse、-e KEY=VAL、-H "K: V"、--cwd、--server、--all-services\n  ccdt mcp add-json [--server <名称>|--all-services] <名称> <JSON|->  用 JSON 添加（- 表示从标准输入读）\n  ccdt mcp remove <名称>                          删除\n  ccdt mcp enable|disable [--server <名称>|--all-services] <名称>     开关\n  新加的默认只给当前服务端用，enable/disable 默认只改当前服务端；--server 指定服务端，--all-services 给所有服务端。\n\nACP：会说 Agent Client Protocol 的编辑器和 agent（Zed、JetBrains、acpx 等）把 ccdt acp 配成 agent 命令即可，\n会话就在启动它的目录对应的项目里。\n\n退出码：0 完成（或 --bg 已发出）；2 在等批准、回答或终端里的确认；3 失败；4 已停止（排着的消息因队列暂停或被撤回而没发出也是 4）；5 连不上或未登录；\n6 到 --timeout 时仍在运行；1 其他错误。结果在标准输出，说明和下一步该怎么做在标准错误。\n\njson 结果：{"session_id","state","result","is_error","approval"?,"queued"?,"continues_at"?}。state 为 completed、background（这一轮\n结束，后台任务还在运行，完成后 Claude 会自动接着做）、awaiting_approval、awaiting_answer、awaiting_terminal（ccdt 终端在等确认）、\nfailed、cancelled、running，以及 --queue 时的 queue_paused（队列暂停，这条还排着）、withdrawn（被撤回）。\ncontinues_at 只在套餐额度用尽、服务端会自动继续时才有，是额度重置的时间；ccdt status --json 里是\n"usage_limit":{"resets_at","continues"}。\nqueued 是会话队列里还排着的：{"count","paused"}，ccdt status --json 里也有。\napproval 说明在等什么：{"kind":"tool","tool","input","reason"?}、{"kind":"plan","plan"}\n或 {"kind":"question","questions":[{"question","options","multiSelect"}]}。\n\n审批：Claude 请求批准或提问时，ccdt -p 和 ccdt wait 停下来，交给调用方用 approve、deny、answer 处理。\n这三个命令回复后像 ccdt -p 一样接着等、输出结果、退出码相同，等待期间提供这台电脑的执行通道；\n加 --bg 只回复不等（之后命令要在这台电脑上运行时，需图形客户端或 ccdt online 开着）。\n图形客户端里同时也能处理，谁先回答算谁的。要少被问，派发时带 --permission-mode。\n\n会话开在 ccdt 终端里时：tell、-p -r 和 acp 像在终端里输入一样发进去（Claude 正在做时加进这一轮），\nwait 等到 Claude 说完；终端在等确认时返回 awaiting_terminal，要在终端里处理。\n\n额度用尽：这一轮报 failed（退出码 3）。额度重置后服务端会在同一会话里自动继续，会话所在的电脑那时要在线\n（图形客户端或 ccdt online 开着）；不需要的话用 ccdt stop <会话> 取消。发新消息也会取消它，不要重复派发同一个任务。\n\n用法提示：\n- 任务长时，把 ccdt -p 放进你自己的后台任务里跑，它结束时你就会得知；或用 --bg 发出，之后 ccdt wait。\n- Claude 在哪台电脑上执行命令：会话所在的那台，新建的会话就是运行 ccdt 的这台。\n  ccdt -p 等待期间自己提供这台电脑的执行通道；用 --bg 发出后，要有图形客户端或 ccdt online 开着。\n- 从服务端发到这台电脑的命令里，ccdt 默认用那个服务端（不改用户的默认服务端）；没有登录那个服务端时会报错，用 --server 指定。\n\n本地分支：--yolo / --dangerously-skip-permissions 将终端或 -p 任务设为 bypassPermissions。模式保存在会话中，使用 --permission-mode default 切回手动审批。';
     };
     cancelled: '已取消。';
     unknownCommand: '没有这个命令：{{command}}';
@@ -579,10 +583,10 @@ export type Resources = {
       same: 'ccdt 是 {{version}}，与服务端相同。';
       tooOld: 'ccdt 不能自己换成 {{first}} 以前的版本：到 {{page}} 下载 ccdt {{version}}，运行其中的安装脚本。';
       fromSource: '从源码运行的 ccdt 不自行更新：服务端是 {{version}}，请换到这个版本的源码。';
-      forkPackage: '这个 ccdt 安装包带有 codexdt，官方发布的 {{version}} 不含 codexdt，不自动替换。请用本仓库源码打包 {{version}} 后运行 install.ps1 或 install.sh。';
       downloading: '正在下载 ccdt {{version}}……';
       done: 'ccdt 已换成 {{version}}。';
       othersOld: '其他已打开的 ccdt 窗口仍是原来的版本，关掉重开即可。';
+      forkPackage: '这个 ccdt 安装包带有 codexdt，官方发布的 {{version}} 不含 codexdt，不自动替换。请用本仓库源码打包 {{version}} 后运行 install.ps1 或 install.sh。';
     };
     check: {
       failed: '检查新版本失败：{{reason}}';
@@ -717,6 +721,7 @@ export type Resources = {
       pick: '选择会话：';
       pickHere: '选择 {{here}} 的会话：';
       muted: '免打扰';
+      limited: '等待额度';
     };
     usage: {
       line_other: '{{name}} 已用 {{used}} · {{count}} 次请求 · 约 ${{cost}}';
@@ -776,6 +781,7 @@ export type Resources = {
       failedWith: '运行失败：{{errors}}';
       errorSeparator: '；';
       failed: '运行失败。';
+      continues: '额度 {{at}} 重置后会自动继续；不需要的话运行 ccdt stop {{id}}。';
       cancelled: '运行已停止。';
       terminalWaiting: '终端在等你确认，到终端里处理；之后 ccdt wait {{id}} 接着等。';
       queuePaused: '队列已暂停（停止、出错或服务重启后），这条还排着没发：在图形客户端点「继续」接着发，之后 ccdt wait {{id}} 等结果。';
@@ -790,12 +796,14 @@ export type Resources = {
       noText: '要写任务内容：ccdt -p "任务"，或从标准输入传入。';
       noSession: '这个目录还没有会话：去掉 -c 新建一个。';
       sent: '已发出。ccdt wait {{id}} 等结果，ccdt status {{id}} 看进度。';
-      noTell: '要写追加的内容：ccdt tell <会话> "内容"。';
+      noTell: '要写追加的内容：ccdt tell <会话> "内容"，或从标准输入传入。';
+      pipeTooLong: '标准输入过长，请分条发送，每条最多 {{limit}} 字。';
       added: '已追加到正在进行的这一轮。ccdt wait {{id}} 等结果。';
       told: '已发出。ccdt wait {{id}} 等结果。';
       toTerminal: '已发到终端，和在那里输入一样。ccdt wait {{id}} 等结果。';
       notRunning: '这个会话没有在运行。';
       stopped: '已停止。';
+      continueCancelled: '已取消自动继续。';
       nothingWaiting: '这个会话现在没有等待批准或回答的请求：ccdt status 看它在做什么。';
       replied: '已回复。ccdt wait {{id}} 等它接着做。';
       askingNotApproval: 'Claude 在提问，不是请求批准：用 ccdt answer {{id}} "答案"。';
@@ -823,6 +831,8 @@ export type Resources = {
       tasksNow: '任务清单：完成 {{done}}/{{count}}，正在做：{{now}}';
       queued_other: '排队：{{count}} 条，前面的做完后逐条发出';
       queuedPaused_other: '排队：{{count}} 条，已暂停（在图形客户端点「继续」接着发）';
+      limitContinues: '额度已用尽，{{at}} 重置后自动继续（ccdt stop {{id}} 取消）';
+      limit: '额度已用尽，{{at}} 重置';
     };
     logs: {
       status: '（{{status}}）';
@@ -875,15 +885,19 @@ export type Resources = {
       reject: '拒绝';
       replyFailed: '回复审批失败：{{reason}}';
       noSession: '没有这个会话：{{id}}';
+      badCwd: '会话的工作目录要写绝对路径。';
+      badCursor: '会话列表没有这一页。';
       mcpUnavailable: '当前连接无法接入客户端为这个会话提供的 MCP 服务。';
       mcpInvalid: '客户端提供的 MCP 服务配置无效。';
       mcpFailed: '无法为这个会话接入客户端提供的 MCP 服务。';
       noOption: '没有这个选项：{{id}}';
       noValue: '{{option}}没有这个值：{{value}}';
       noText: '提示里没有内容。';
+      failedContinues: '{{error}}；额度 {{at}} 重置后会自动继续。';
       fileOn: '（在电脑“{{name}}”上）';
       promptFile: '完整提示保存在 {{file}}，请完整读取后按其中内容回复。';
       resourceFile: '{{uri}} 的内容保存在 {{file}}';
+      commandTooLarge: '命令太长：连同参数不能超过 {{limit}} 字。';
       promptTooLarge: '提示太长：存成文件的每一份不能超过 20 MB。';
       badImageType: '不支持的图片格式：{{type}}，只支持 PNG、JPEG、GIF 和 WebP。';
       emptyImage: '图片内容为空。';
@@ -960,55 +974,55 @@ export type Resources = {
       usage: '用法：ccdt account [--json]｜ccdt account api-key [remove]｜ccdt account use subscription|api-key';
     };
     codex: {
-      help: 'codexdt login [隧道登录参数]\ncodexdt [-c | -r <Codex 隧道会话 ID>] [--server <服务名>] [--yolo | --no-yolo] [-p "任务"]\n  默认转发服务端官方 Codex TUI。--native 启动本机 TUI，--line 使用行式终端\n  --codex-version 显示客户端原生模式（--native、-i）选用的项目 Codex CLI 版本\n                  默认全屏模式的服务端 Codex 版本见界面标题\n  -i, --image     附加客户端图片，可重复使用\n  -m, --model     指定原生模式模型\n  -c, --continue  继续此设备当前目录的最近会话\n  -r, --resume    恢复指定会话（隧道 ID 或本项目的 Codex 线程 ID）\n  -p, --print     输出最终回答并退出\n  --yolo, --dangerously-skip-permissions, --dangerously-bypass-approvals-and-sandbox\n                  默认开启。允许命令以客户端用户身份执行，无沙箱，无需审批\n  --no-yolo, --permission-mode default\n                  默认和行式模式逐条确认，--native 使用只读沙箱并按需审批\n  /exit 或 Ctrl+C 退出';
+      ccdtCommand: '{{command}} 是 ccdt 的命令，请运行 ccdt {{command}}';
+      session: 'Codex 会话 {{id}}';
+      refused: 'codexdt 客户端未允许此操作（--no-yolo）';
+      offline: '设备已离线';
+      imageNative: '-i 需要原生 Codex 模式';
+      executorClosed: '客户端执行器已断开';
+      tunnelLost: '隧道已断开，使用 codexdt -c 续聊';
       continueAndResume: '-c 与 -r 不能同时使用';
-      lineAndNative: '--line 与 --native 不能同时使用';
-      noSessionId: '缺少会话 ID';
+      allowUnsandboxed: '允许在客户端无沙箱执行？\n{{command}}';
+      sessionYolo: 'Codex 会话 {{id}} · YOLO 已开启';
       noTask: '缺少任务内容';
+      attachmentsTooLarge: '附件合计过大，请分次发送';
+      localChannel: 'Codex 本机通道异常';
       permissionModes: '仅支持 default 和 bypassPermissions';
+      help: 'codexdt login [隧道登录参数]\ncodexdt [-c | -r <Codex 隧道会话 ID>] [--server <服务名>] [--yolo | --no-yolo] [-p "任务"]\n  默认转发服务端官方 Codex TUI。--native 启动本机 TUI，--line 使用行式终端\n  --codex-version 显示客户端原生模式（--native、-i）选用的项目 Codex CLI 版本\n                  默认全屏模式的服务端 Codex 版本见界面标题\n  -i, --image     附加客户端图片，可重复使用\n  -m, --model     指定原生模式模型\n  -c, --continue  继续此设备当前目录的最近会话\n  -r, --resume    恢复指定会话（隧道 ID 或本项目的 Codex 线程 ID）\n  -p, --print     输出最终回答并退出\n  --yolo, --dangerously-skip-permissions, --dangerously-bypass-approvals-and-sandbox\n                  默认开启。允许命令以客户端用户身份执行，无沙箱，无需审批\n  --no-yolo, --permission-mode default\n                  默认和行式模式逐条确认，--native 使用只读沙箱并按需审批\n  /exit 或 Ctrl+C 退出';
+      sessionClosed: '会话已关闭';
+      noProjectCodex: '缺少项目 Codex CLI，请更新 codexdt 安装包';
+      noNative: '当前服务端不支持原生 Codex 模式';
+      startTimeout: 'Codex 客户端启动超时';
+      needsTerminal: '请在终端中运行或使用 -p "任务"';
+      localClosed: '本机 Codex 已关闭';
+      attachmentType: '不支持的附件类型';
+      firstMessageTooLarge: '首条消息超过隧道单帧上限，请进入终端后输入';
+      lineAndNative: '--line 与 --native 不能同时使用';
+      linePrint: '行式模式请使用 -p "任务"';
       yoloConflict: '--no-yolo 与跳过审批参数冲突';
       notEnabled: '服务端未启用 codexdt，请升级并配置 PROXY_CODEX_PATH';
-      frameTooLarge: '内容超过隧道单帧上限，请拆分任务';
-      offline: '设备已离线';
-      yoloOn: 'YOLO 已开启，命令将在客户端直接执行。';
-      runUnsandboxed: '以当前用户执行（无沙箱）？ [y/N] ';
-      session: 'Codex 会话 {{id}}';
-      sessionYolo: 'Codex 会话 {{id}} · YOLO 已开启';
-      tunnelLostStopped: '隧道连接已断开，已停止客户端执行。使用 codexdt -c 续聊。';
-      tunnelLost: '隧道已断开，使用 codexdt -c 续聊';
-      ccdtCommand: '{{command}} 是 ccdt 的命令，请运行 ccdt {{command}}';
-      noProjectCodex: '缺少项目 Codex CLI，请更新 codexdt 安装包';
-      noProjectCodexLine: '缺少项目 Codex CLI，使用行式模式。';
-      needsTerminal: '请在终端中运行或使用 -p "任务"';
-      fullScreenTerminal: '全屏模式需要终端，请使用 --line 或 -p';
-      linePrint: '行式模式请使用 -p "任务"';
-      imageNative: '-i 需要原生 Codex 模式';
-      noNative: '当前服务端不支持原生 Codex 模式';
-      modelNative: '-m 需要更新服务端或使用原生 Codex 模式';
-      bundledFailed: '无法启动安装包内的 Codex CLI';
-      explicitFailed: '无法启动指定的 Codex CLI，请检查 CODEXDT_CODEX_PATH';
-      startTimeout: 'Codex 客户端启动超时';
-      localChannel: 'Codex 本机通道异常';
-      executorOffline: '客户端执行器离线';
-      badSession: '无效的 Codex 会话';
-      upgradeLocal: '请升级客户端 Codex CLI，或使用 --line';
-      badExecutorPort: '无效的本机执行端口';
-      executorClosed: '客户端执行器已断开';
-      attachmentTooLarge: '附件过大或不是普通文件';
-      attachmentType: '不支持的附件类型';
-      skillDisabled: '本机技能已停用';
-      localClosed: '本机 Codex 已关闭';
-      callTimeout: '{{method}} 超时';
-      sessionClosed: '会话已关闭';
       allowTool: '允许客户端调用 {{tool}}？\n{{arguments}}';
-      toolDenied: '客户端 MCP 工具不可用或未授权';
-      commandRunning: '已有本机命令正在执行';
-      attachmentsTooLarge: '附件合计过大，请分次发送';
+      badSession: '无效的 Codex 会话';
       allowCommand: '允许以当前客户端用户执行？ [y/N] ';
-      firstMessageTooLarge: '首条消息超过隧道单帧上限，请进入终端后输入';
-      allowUnsandboxed: '允许在客户端无沙箱执行？\n{{command}}';
+      fullScreenTerminal: '全屏模式需要终端，请使用 --line 或 -p';
+      noSessionId: '缺少会话 ID';
+      tunnelLostStopped: '隧道连接已断开，已停止客户端执行。使用 codexdt -c 续聊。';
+      bundledFailed: '无法启动安装包内的 Codex CLI';
+      executorOffline: '客户端执行器离线';
+      badExecutorPort: '无效的本机执行端口';
+      runUnsandboxed: '以当前用户执行（无沙箱）？ [y/N] ';
+      callTimeout: '{{method}} 超时';
+      modelNative: '-m 需要更新服务端或使用原生 Codex 模式';
+      yoloOn: 'YOLO 已开启，命令将在客户端直接执行。';
+      explicitFailed: '无法启动指定的 Codex CLI，请检查 CODEXDT_CODEX_PATH';
+      upgradeLocal: '请升级客户端 Codex CLI，或使用 --line';
+      skillDisabled: '本机技能已停用';
+      commandRunning: '已有本机命令正在执行';
+      frameTooLarge: '内容超过隧道单帧上限，请拆分任务';
+      attachmentTooLarge: '附件过大或不是普通文件';
+      noProjectCodexLine: '缺少项目 Codex CLI，使用行式模式。';
+      toolDenied: '客户端 MCP 工具不可用或未授权';
       allowWrite: '允许客户端写入？\n{{method}} {{path}}';
-      refused: 'codexdt 客户端未允许此操作（--no-yolo）';
     };
   };
   common: {
@@ -1310,6 +1324,8 @@ export type Resources = {
     };
     bg: {
       quitQuestion_other: '有 {{count}} 个后台服务在运行，退出会结束它们。';
+      quitWorking_other: '有 {{count}} 个会话正在工作，退出会停止它们。';
+      quitWaiting_other: '有 {{count}} 个会话在等额度重置，退出后不会自动继续。';
       quitConfirm: '退出并结束';
       leaveConfirm: '结束并退出登录';
     };
@@ -1516,11 +1532,28 @@ export type Resources = {
       many_other: '删除这 {{count}} 项？';
     };
     preview: '预览';
+    previewPane: '预览窗格';
     openEditor: '用编辑器打开';
     reveal: '在文件夹中显示';
     download: '下载…';
+    cut: '剪切';
     copy: '复制';
     paste: '粘贴';
+    move: {
+      duplicate: '有多项同名的“{{name}}”，请分开操作';
+      copyInto: '不能复制到原位置或自身的子目录';
+      kept: '无法直接移动，已按复制处理，原件保留';
+      expired: '剪贴板已改变，请重新剪切或复制';
+      exists: '“{{name}}”已在目标文件夹里，没有移动';
+      into: '不能把文件夹移到它自己里面';
+    };
+    clip: {
+      copied: '已复制，可粘贴到其他程序';
+      fetching: '取到本机以便粘贴：{{name}}';
+      folderElsewhere: '另一台电脑上的文件夹请先下载';
+      tooLarge: '超过 {{size}} 的文件请先下载';
+      failed: '没能放进剪贴板：{{error}}';
+    };
     copyPath: '复制路径';
     upload: '上传…';
     refresh: '刷新';
@@ -1652,6 +1685,18 @@ export type Resources = {
         stopped: '已停止';
         exitCode: '退出码 {{code}}';
       };
+    };
+    side: {
+      panels: '面板';
+      newTab: '新标签页';
+      running: '{{count}} 个运行中';
+      address: '输入网址或文件路径';
+      open: '打开';
+      recent: '最近';
+      newPage: '新网页';
+      noneRunning: '没有运行中的';
+      file: '文件';
+      page: '网页';
     };
   };
   help: {
@@ -1937,7 +1982,7 @@ export type Resources = {
       sessions: {
         title: '项目与会话';
         lead: '项目是电脑上的一个文件夹；会话是一段对话，上下文和记忆都在服务端。';
-        words: '项目 文件夹 分叉 编辑重发 置顶 重命名 导出 移除 普通会话 最近';
+        words: '项目 文件夹 分叉 编辑重发 置顶 重命名 导出 移除 普通会话 最近 以前 历史 记录 查询 sql';
         blocks: {
           list1: readonly [
             '**项目**：左栏“项目”旁点 + 添加，可以改名。在 `ccdt` 里开会话，也会把那个文件夹登记为项目。按住项目那一行拖到别的项目前后，或在项目的右键菜单（或 ⋯）里选“上移”“下移”，可以调整顺序；置顶的项目在别的电脑上也排在这台电脑的项目前面。',
@@ -1950,6 +1995,7 @@ export type Resources = {
           list3: readonly [
             '**移到别处**：点输入框上方的项目标签，把会话移到另一个项目或另一台在线电脑。聊过的会话移走后，仍沿用原项目的记忆。',
             '**编辑重发**：鼠标移到自己的消息上点“编辑重发”，从那条消息之前分叉出新会话。原会话保留，已经做过的文件改动不会撤回。',
+            '**问以前的事**：Claude 能查服务端保存的会话和用量，所有项目的都在内，比如问它“上次登录报错是怎么修的”。只能查，不能改；网页登录的信息查不到。',
           ];
           tip1: {
             title: '右键会话';
@@ -1983,6 +2029,8 @@ export type Resources = {
           };
           queue: '排队发送';
           queueActions: readonly ['打开外观设置', '打开快捷键设置'];
+          subagents: '查看子代理';
+          subagentsUsage: '运行时侧栏优先显示进行中的子代理，历史记录可按需展开。切换子代理时，当前会话会临时保留最近查看的记录和阅读位置。在主会话点 Agent 调用或正在运行的代理，也可以展开侧栏会话前的箭头，选择正在运行或已结束的子代理。这里可以查看任务、工具输入和输出、最终答复。子代理记录来自 Claude Code，写入后才显示，旧记录可能缺失。这个视图只读，点「返回主会话」就能继续输入、处理审批或停止任务。由 ccdt 终端发起的确认仍在终端处理。';
           queueUsage: '插话在 Claude 下一步时生效；排队则等这一轮做完，再作为新的一轮发出。运行中按 [[queueSend]] 或长按发送键排队（设置的“外观”里可以改成 Enter 排队），每轮发一条，压缩上下文也可排队。排着的消息显示在输入框上方，每条只显示第一行：鼠标停在上面一会儿，或在手机上点它，就展开全文。按住左侧拖动柄排序，也可立即插话、撤回修改或删除。停止、出错或服务重启后队列暂停，点队列上方的「继续」接着发，会话列表里也标着。还在等后台任务做完时，队列上方会写明。会话开在 `ccdt` 终端里时，排着的消息等终端关掉后暂停，同样点「继续」接着发。';
           tasks: '任务清单';
           p2: '较长的工作，Claude 会先列出步骤，做完一步勾一步。没做完时清单显示在输入框上方，点标题可以折叠；`ccdt status` 和 ACP 编辑器里也看得到进度。较新的模型本来不列清单，本服务替它打开了；不需要时在 CLI 设置里关掉“任务清单”。';
@@ -2056,7 +2104,7 @@ export type Resources = {
             },
             {
               title: '查看、查找与传输';
-              text: '单击文件在预览标签打开，双击固定；支持语法高亮、代码折叠、文件内查找（[[find]]）和“打开 ▾”交给外部编辑器。在不同位置之间复制粘贴，就是在电脑之间传文件。';
+              text: '单击选中，双击打开，Ctrl、Shift 多选；面板宽时可打开“预览窗格”，选中即预览。支持语法高亮、代码折叠、文件内查找（[[find]]）和“打开 ▾”交给外部编辑器。Ctrl+C 复制的文件能粘到微信等其他程序，其他程序复制的文件在面板里 Ctrl+V 粘进来。拖到文件夹上和资源管理器一样：同一个盘内是移动，跨盘是复制，按住 Ctrl 复制；Ctrl+X 剪切后粘贴在同盘内移动。跨盘或跨电脑时只复制，保留原件。';
             },
           ];
           list1: readonly [
@@ -2220,7 +2268,7 @@ export type Resources = {
           };
           panel: '在界面里查看与操作';
           listPanel: readonly [
-            '**侧边面板“后台任务”页**：点右侧面板工具栏的终端图标（有服务运行时显示数量角标）打开，按电脑分组查看状态、退出码、命令与实时输出；桌面端可停止、重启和移除已结束的记录，浏览器与手机可查看输出和停止。',
+            '**侧边面板“后台任务”页**：点右侧面板顶部的“后台任务”标签（有服务运行时显示数量角标）打开，按电脑分组查看状态、退出码、命令与实时输出；桌面端可停止、重启和移除已结束的记录，浏览器与手机可查看输出和停止。',
             '**会话里的运行标记**：当前会话启动、仍在运行的服务会显示在输入框上方，点一下直接打开它的输出。',
           ];
           actionsPanel: readonly ['打开后台任务'];
@@ -2412,13 +2460,13 @@ export type Resources = {
       'built-in-browser': {
         title: '内置浏览器（实验性）';
         lead: '右侧面板里的一个完整浏览器：你自己能用，Claude 也能在里面打开网页、点击、填表。你看着它做，随时接手。';
-        words: '浏览器 网页 内置浏览器 browser 网站 点击 截图 登录 Cookie 导入 Chrome 站点 权限 接管 交还 指针 选取元素 自动化 MCP 本地开发 localhost 证书 HTTPS 不安全 自签 私密连接 HSTS 继续前往';
+        words: '浏览器 网页 内置浏览器 browser 网站 点击 截图 登录 Cookie 导入 Chrome 站点 权限 弹窗 接管 交还 指针 选取元素 自动化 MCP 本地开发 localhost 证书 HTTPS 不安全 自签 私密连接 HSTS 继续前往';
         blocks: {
           fig1: 'Claude 操作时：它的标签页单独一组、带机器人标记，正在操作的那个和底栏变成 Claude 的颜色，页面上有它的指针；右下角可以接管。';
           steps1: readonly [
             {
               title: '打开';
-              text: '右侧面板顶部的地球按钮，在文件和浏览器之间切换。标签页、地址栏、页内查找、缩放、下载、历史记录都和平常的浏览器一样。';
+              text: '右侧面板顶部是一排标签：文件、后台任务、各个网页。点 + 打开新标签页，在框里输入网址，或点“浏览器”开一个空白网页。地址栏、页内查找、缩放、下载、历史记录都和平常的浏览器一样。';
               action: '打开浏览器';
             },
             {
@@ -2427,7 +2475,7 @@ export type Resources = {
             },
             {
               title: '看着它做';
-              text: '面板打开时能看到它的指针和每一步。要自己来就点“接管”，做完点“交还 Claude”。';
+              text: '面板打开时能看到它的指针和每一步。要自己来就点“接管”，做完点“交还 Claude”。网页提示和确认框显示在来源标签页，未查看时有小点提醒。Claude 会读出并关闭提示，也能回答确认框。你可以先回答，或接管后自己处理。';
             },
           ];
           prompts1: {
@@ -2623,7 +2671,7 @@ export type Resources = {
           ];
           note1: {
             title: '会话开在终端里时';
-            text: '客户端里显示终端开在哪台电脑、在做什么。在这里写的消息发到那边的终端里，和在终端里输入一样，只是开头的 `!` 当普通文字，不会在那边执行命令；终端空闲时也可以在这里压缩。终端在等确认、开着菜单，或输入框里已有内容时不发，要在那边处理。点“接着聊”可以关掉那边的终端，在这里继续；那边的 ccdt 留着待命，电脑仍然在线，按回车就能接回去。';
+            text: '点输入框上方的“CLI”，可以查看终端开在哪台电脑、在做什么。在这里写的消息发到那边的终端里，和在终端里输入一样，只是开头的 `!` 当普通文字，不会在那边执行命令；终端空闲时也可以在这里压缩。终端在等确认、开着菜单，或输入框里已有内容时不发，要在那边处理。在“CLI”菜单里选“接着聊”并确认，可以关掉那边的终端，在这里继续；那边的 ccdt 留着待命，电脑仍然在线，按回车就能接回去。';
           };
           tip2: {
             title: '在本机写好再发：Ctrl+]';
@@ -2678,6 +2726,7 @@ export type Resources = {
               readonly ['`ccdt status <会话>`', '在做什么、在等什么、任务清单做到哪'],
               readonly ['`ccdt tell <会话> "…"`', '中途追加指示；加 `--queue` 等这一轮做完再发'],
               readonly ['`ccdt wait <会话>`', '等到这一轮结束'],
+              readonly ['`ccdt stop <会话>`', '停止这一轮；在等额度重置时，取消自动继续'],
               readonly ['`ccdt approve` · `deny`', 'Claude 要批准时（退出码 2），由调用方回答'],
             ];
           };
@@ -2701,8 +2750,9 @@ export type Resources = {
             text: '{ "agents": { "ccdt": { "argv": ["ccdt", "acp"] } } }';
           };
           list1: readonly [
-            '会话建在编辑器打开的文件夹对应的项目里，这里同样看得到。',
+            '会话建在编辑器打开的文件夹对应的项目里，这里同样看得到；编辑器里也能列出并续接这台电脑的会话。',
             '编辑器提供的 MCP 服务（stdio、Streamable HTTP 或 SSE）仅供新建或载入的会话使用；编辑器连着期间，其他窗口里的同一会话也能用。再次载入时更新清单，关闭会话或断开编辑器连接时撤销。请求头和环境变量只保存在运行 ccdt acp 的电脑内存中。服务端本机的会话不接入这些服务，只用服务端自己的 MCP 配置。',
+            '输入 / 就能用 Claude Code 的斜杠命令和 skills。',
             '审批变成编辑器里的权限请求；模型、推理强度和审批模式在编辑器里直接选。',
             'Claude 的任务清单作为 ACP 的计划（plan）交给编辑器；上下文用了多少、会话累计的估算费用作为用量更新（usage_update），每轮用了多少 token 随这一轮的回复一起交给编辑器。编辑器支持就会显示。',
             '编辑器里发的图片保存在这台电脑上，提示超过 16,000 字时，编辑器附带的文件内容（放不下时整段提示）也一样，由 Claude 经执行通道读取，与图形客户端粘贴截图相同，载入的会话在别的电脑上也能读到；工具返回的图片也会交给编辑器。',
@@ -2725,7 +2775,7 @@ export type Resources = {
             '**输入框旁显示额度**：在[外观](settings:appearance)里打开。显示 5 小时和整个账号的每周用量；当前模型另有每周限额且用得更多时（如 Max 的 Fable），改显示那一项并标出模型。',
             '**快速模式不走套餐额度**：订阅账号开了它，直接从额外用量扣费，见[快速模式](#model-settings#fast)。',
             '**调用日志**：每次请求的模型、Token 和等价费用；金额按 API 价格估算，不是账单。用了不止一台电脑时，可以按电脑筛选，并看到每台电脑各占多少。',
-            '**额度是空的**：它来自 Claude Code 的一次运行，发一条消息，或在账号页里刷新。',
+            '**额度是空的**：它来自 Claude Code 的一次运行，发一条消息，或在账号页里刷新。用 setup token 登录时不能刷新，额度只随回复更新。',
             '**用 API key 时没有额度**：按用量计费，订阅额度不适用；额度的位置改为显示估算费用，见[用 API key 按量计费](#account#api-key)。',
           ];
           actions1: readonly ['账号与额度'];
@@ -2808,10 +2858,6 @@ export type Resources = {
           table3: {
             head: readonly ['设置', '在图形客户端里'];
             rows: readonly [
-              readonly [
-                '额度用尽后自动继续',
-                '这一轮随额度用尽结束；可以[到点发一句“继续”](#unattended#limit)',
-              ],
               readonly ['提问无人回答时', '提问卡片一直等你回答'],
               readonly ['文件检查点', '不记录；图形客户端里没有 `/rewind`'],
               readonly ['触发安全拦截时换模型（关闭时）', '不会暂停让你选，这一轮出错结束'],
@@ -2899,7 +2945,7 @@ export type Resources = {
       unattended: {
         title: '让任务自己跑完';
         lead: '长任务、夜里的任务、定时任务，最怕停在一个问题上干等。几项设置配合起来，任务能自己走到底。';
-        words: '无人值守 夜里 长任务 定时 自动 不等审批 直接拒绝 提问 超时 额度用尽 继续 睡眠';
+        words: '无人值守 夜里 长任务 定时 自动 不等审批 直接拒绝 提问 超时 额度用尽 继续 睡眠 等待额度 重置';
         blocks: {
           stops: '任务会停在哪里';
           table1: {
@@ -2910,7 +2956,7 @@ export type Resources = {
                 '用**自动审批**，再打开[“不等审批，直接拒绝”](#unattended#deny)',
               ],
               readonly ['Claude 提问', '在任务里写明不要提问，见[下文](#unattended#question)'],
-              readonly ['额度用尽', '[到点发一句“继续”](#unattended#limit)'],
+              readonly ['额度用尽', '重置后[自动继续](#unattended#limit)，电脑那时要在线'],
               readonly [
                 '你的电脑睡了或断了',
                 '客户端开着时电脑不会自动睡眠；离线超过 5 分钟任务才停下',
@@ -2934,15 +2980,14 @@ export type Resources = {
           };
           p2: '`ccdt` 里还可以用 CLI 设置“提问无人回答时”：过一会儿带着已选的选项自己继续。';
           limit: '额度用尽';
-          p3: '图形客户端里，额度用尽这一轮就结束了。想让它在额度重置后接着做，直接跟 Claude 说，它会建一个[定时任务](#schedules)：';
-          prompts2: {
-            items: readonly [
-              {
-                text: '额度重置以后，在这个会话里发一句“继续刚才的任务”';
-              },
-            ];
-          };
-          p4: '重置时间在[账号与额度](settings:account)里看。`ccdt` 里不用这样做：CLI 设置“额度用尽后自动继续”默认开，终端会等到重置后接着做。';
+          p3: '套餐额度用尽时这一轮会停下，等额度重置后自动继续，不用再设定时任务。输入框上方写明几点继续，侧栏里这个会话显示“等待额度”；不想等了就点“取消”。';
+          limitList: readonly [
+            '**电脑要在线**：会话所在的电脑到时要连着，客户端开着或 `ccdt online` 在运行都行。晚一点连上也可以，重置后半小时内都会接着做。',
+            '**什么时候不再继续**：你发了新消息、退出了客户端、换了账号，或者要等 24 小时以上（如每周额度）。之后随时可以点“继续”接着做。',
+            '**排队的消息**：留在队列里，等续上的这一轮做完，再逐条发出。',
+            '**在 `ccdt` 终端里**：由 Claude Code 自己等、自己继续，终端要一直开着；关掉终端就不再继续。',
+          ];
+          p4: '不想要自动继续，就在 [CLI 设置](settings:claude)里关掉“额度用尽后自动继续”，客户端和 `ccdt` 共用这一项。重置时间在[账号与额度](settings:account)里看。';
           recipe: '一套可靠的搭配';
           steps1: readonly [
             {
@@ -2964,6 +3009,9 @@ export type Resources = {
               action: '通知设置';
             },
           ];
+        };
+        news: {
+          limit: '额度用尽的任务，重置后自动继续';
         };
       };
       'model-settings': {
@@ -3417,7 +3465,9 @@ export type Resources = {
             },
             {
               q: '额度、模型列表是空的？';
-              a: readonly ['它们来自 Claude Code 的一次运行：发一条消息，或在账号页里刷新。'];
+              a: readonly [
+                '它们来自 Claude Code 的一次运行：发一条消息，或在账号页里刷新。用 setup token 登录时，额度只随回复更新。',
+              ];
             },
             {
               q: '两个窗口同时在一个文件夹里改东西？';
@@ -3454,6 +3504,7 @@ export type Resources = {
       question: '等待回答';
       approval: '等待审批';
       queuePaused: '队列已暂停';
+      limit: '等待额度';
     };
     unknownDevice: '未知设备';
     showMore_other: '展开显示（还有 {{count}} 个）';
@@ -3534,6 +3585,8 @@ export type Resources = {
       approval: '等待审批';
       terminalWaiting: '终端等你确认';
       taskFailed: '任务失败';
+      limit: '额度已用尽';
+      limitBody: '{{title}}：{{at}} 自动继续';
       mcpFailed: 'MCP「{{name}}」连接失败';
       bgFailed: '后台服务「{{name}}」意外退出';
       bgFailedCode: '退出码 {{code}}';
@@ -3806,6 +3859,7 @@ export type Resources = {
       compact: '压缩上下文只能排队执行。';
     };
     session: {
+      agentUnavailable: '这段子代理记录不可用。';
       manageRunActive: '请先结束当前运行再管理会话。';
       updateFailed: 'Claude Code 会话更新失败，这里的记录保留。请检查服务端的存储和权限。';
       forkRunActive: '请先结束当前运行再分叉会话。';
@@ -3936,6 +3990,7 @@ export type Resources = {
     status: {
       readFailed: '读取 Claude Code 状态失败';
       readTimeout: '读取 Claude Code 状态超时';
+      quotaNotApplicable: '当前登录方式不能主动查询额度，额度会随 Claude 的回复更新';
     };
     web: {
       rateLimited: '尝试过于频繁，请稍后重试。';
@@ -4054,6 +4109,27 @@ export type Resources = {
     };
   };
   session: {
+    agent: {
+      history: '查看历史子代理（{{count}}）';
+      hideHistory: '收起历史子代理';
+      title: '子代理';
+      back: '返回主会话';
+      open: '查看子代理';
+      readOnly: '只读';
+      toggle: '展开或收起子代理（{{count}}）';
+      running: '运行中';
+      completed: '已完成';
+      stopped: '已停止';
+      failed: '失败';
+      unknown: '状态未知';
+      empty: '没有可用的子代理记录。';
+      preparing: '正在等待 Claude Code 写入记录…';
+      truncated: '部分过长的内容已截短。';
+      retry: '重试';
+      request: '读取子代理记录失败';
+      approval: '主会话等待确认';
+      offline: '连接中断，恢复后会自动刷新。';
+    };
     terminal: {
       working: '终端运行中';
       waiting: '终端等你确认';
@@ -4111,9 +4187,9 @@ export type Resources = {
       };
       agent: {
         running: '子任务';
-        done: '子任务完成';
+        done: '已派发子任务';
         doing: '执行子任务';
-        did_other: '执行了 {{count}} 个子任务';
+        did_other: '派发了 {{count}} 个子任务';
       };
       other: {
         running: '调用';
@@ -4373,6 +4449,9 @@ export type Resources = {
       project: '会话所在的项目';
       plain: '普通会话';
       branch: '项目当前所在的 git 分支';
+      surfaceSdk: '在应用里对话，经 Agent SDK';
+      surfaceCli: '在终端里，经 Claude Code CLI';
+      surfaceCliOn: '在电脑“{{holder}}”的终端里，经 Claude Code CLI';
       toTerminal: '发到终端';
       terminalWaiting: '终端在等确认';
       placeholder: '随心输入…';
@@ -4645,6 +4724,11 @@ export type Resources = {
         hint: '选了别的项目，这个会话读写的就是那个项目的记忆，从下一次运行起生效。';
       };
     };
+    limit: {
+      continues: '额度已用尽，{{at}} 自动继续';
+      resets: '额度已用尽，{{at}} 重置';
+      label: '额度用尽';
+    };
   };
   settings: {
     wait: {
@@ -4769,7 +4853,7 @@ export type Resources = {
       };
       autoContinueAtUsageLimit: {
         title: '额度用尽后自动继续';
-        detail: '等额度重置后接着做；只在 ccdt 里有用';
+        detail: '等额度重置后接着做';
       };
       switchModelsOnFlag: {
         title: '触发安全拦截时换模型';
@@ -5552,6 +5636,7 @@ export type Messages = {
   'account:quota.noReset': Record<string, never>;
   'account:quota.period': { count: number; n: Value; tokens: Value; cost: Value };
   'account:quota.measured': { time: Value };
+  'account:quota.changed': { time: Value };
   'account:quota.help': Record<string, never>;
   'account:quota.periodLog': Record<string, never>;
   'account:quota.noWindows': Record<string, never>;
@@ -5559,6 +5644,7 @@ export type Messages = {
   'account:quota.waiting': Record<string, never>;
   'account:quota.poll': Record<string, never>;
   'account:quota.pollDetail': Record<string, never>;
+  'account:quota.pollToken': Record<string, never>;
   'account:stat.tokens': Record<string, never>;
   'account:stat.ttft': Record<string, never>;
   'account:stat.speed': Record<string, never>;
@@ -5661,7 +5747,6 @@ export type Messages = {
   'account:token.copy': Record<string, never>;
   'account:token.close': Record<string, never>;
   'browser:title': Record<string, never>;
-  'browser:toFiles': Record<string, never>;
   'browser:help': Record<string, never>;
   'browser:address': Record<string, never>;
   'browser:tab.list': Record<string, never>;
@@ -5704,6 +5789,9 @@ export type Messages = {
   'browser:page.reload': Record<string, never>;
   'browser:page.pick': Record<string, never>;
   'browser:dialog.ok': Record<string, never>;
+  'browser:dialog.says': { host: Value };
+  'browser:dialog.page': Record<string, never>;
+  'browser:dialog.waiting': Record<string, never>;
   'browser:leave.message': Record<string, never>;
   'browser:leave.detail': Record<string, never>;
   'browser:leave.leave': Record<string, never>;
@@ -5934,10 +6022,10 @@ export type Messages = {
   'cli:upgrade.same': { version: Value };
   'cli:upgrade.tooOld': { first: Value; page: Value; version: Value };
   'cli:upgrade.fromSource': { version: Value };
-  'cli:upgrade.forkPackage': { version: Value };
   'cli:upgrade.downloading': { version: Value };
   'cli:upgrade.done': { version: Value };
   'cli:upgrade.othersOld': Record<string, never>;
+  'cli:upgrade.forkPackage': { version: Value };
   'cli:check.failed': { reason: Value };
   'cli:check.unknown': Record<string, never>;
   'cli:check.now': { version: Value };
@@ -6040,6 +6128,7 @@ export type Messages = {
   'cli:sessions.pick': Record<string, never>;
   'cli:sessions.pickHere': { here: Value };
   'cli:sessions.muted': Record<string, never>;
+  'cli:sessions.limited': Record<string, never>;
   'cli:usage.line': { count: number; name: Value; used: Value; cost: Value };
   'cli:usage.lineReset': { count: number; name: Value; used: Value; reset: Value; cost: Value };
   'cli:usage.here': { name: Value };
@@ -6087,6 +6176,7 @@ export type Messages = {
   'cli:next.failedWith': { errors: Value };
   'cli:next.errorSeparator': Record<string, never>;
   'cli:next.failed': Record<string, never>;
+  'cli:next.continues': { at: Value; id: Value };
   'cli:next.cancelled': Record<string, never>;
   'cli:next.terminalWaiting': { id: Value };
   'cli:next.queuePaused': { id: Value };
@@ -6100,11 +6190,13 @@ export type Messages = {
   'cli:task.noSession': Record<string, never>;
   'cli:task.sent': { id: Value };
   'cli:task.noTell': Record<string, never>;
+  'cli:task.pipeTooLong': { limit: Value };
   'cli:task.added': { id: Value };
   'cli:task.told': { id: Value };
   'cli:task.toTerminal': { id: Value };
   'cli:task.notRunning': Record<string, never>;
   'cli:task.stopped': Record<string, never>;
+  'cli:task.continueCancelled': Record<string, never>;
   'cli:task.nothingWaiting': Record<string, never>;
   'cli:task.replied': { id: Value };
   'cli:task.askingNotApproval': { id: Value };
@@ -6128,6 +6220,8 @@ export type Messages = {
   'cli:status.tasksNow': { done: Value; count: Value; now: Value };
   'cli:status.queued': { count: number };
   'cli:status.queuedPaused': { count: number };
+  'cli:status.limitContinues': { at: Value; id: Value };
+  'cli:status.limit': { at: Value };
   'cli:logs.status': { status: Value };
   'cli:acp.mode.title': Record<string, never>;
   'cli:acp.mode.auto.name': Record<string, never>;
@@ -6160,15 +6254,19 @@ export type Messages = {
   'cli:acp.reject': Record<string, never>;
   'cli:acp.replyFailed': { reason: Value };
   'cli:acp.noSession': { id: Value };
+  'cli:acp.badCwd': Record<string, never>;
+  'cli:acp.badCursor': Record<string, never>;
   'cli:acp.mcpUnavailable': Record<string, never>;
   'cli:acp.mcpInvalid': Record<string, never>;
   'cli:acp.mcpFailed': Record<string, never>;
   'cli:acp.noOption': { id: Value };
   'cli:acp.noValue': { option: Value; value: Value };
   'cli:acp.noText': Record<string, never>;
+  'cli:acp.failedContinues': { error: Value; at: Value };
   'cli:acp.fileOn': { name: Value };
   'cli:acp.promptFile': { file: Value };
   'cli:acp.resourceFile': { uri: Value; file: Value };
+  'cli:acp.commandTooLarge': { limit: Value };
   'cli:acp.promptTooLarge': Record<string, never>;
   'cli:acp.badImageType': { type: Value };
   'cli:acp.emptyImage': Record<string, never>;
@@ -6237,55 +6335,55 @@ export type Messages = {
   'cli:account.removeUsed': Record<string, never>;
   'cli:account.removeKept': Record<string, never>;
   'cli:account.usage': Record<string, never>;
-  'cli:codex.help': Record<string, never>;
+  'cli:codex.ccdtCommand': { command: Value };
+  'cli:codex.session': { id: Value };
+  'cli:codex.refused': Record<string, never>;
+  'cli:codex.offline': Record<string, never>;
+  'cli:codex.imageNative': Record<string, never>;
+  'cli:codex.executorClosed': Record<string, never>;
+  'cli:codex.tunnelLost': Record<string, never>;
   'cli:codex.continueAndResume': Record<string, never>;
-  'cli:codex.lineAndNative': Record<string, never>;
-  'cli:codex.noSessionId': Record<string, never>;
+  'cli:codex.allowUnsandboxed': { command: Value };
+  'cli:codex.sessionYolo': { id: Value };
   'cli:codex.noTask': Record<string, never>;
+  'cli:codex.attachmentsTooLarge': Record<string, never>;
+  'cli:codex.localChannel': Record<string, never>;
   'cli:codex.permissionModes': Record<string, never>;
+  'cli:codex.help': Record<string, never>;
+  'cli:codex.sessionClosed': Record<string, never>;
+  'cli:codex.noProjectCodex': Record<string, never>;
+  'cli:codex.noNative': Record<string, never>;
+  'cli:codex.startTimeout': Record<string, never>;
+  'cli:codex.needsTerminal': Record<string, never>;
+  'cli:codex.localClosed': Record<string, never>;
+  'cli:codex.attachmentType': Record<string, never>;
+  'cli:codex.firstMessageTooLarge': Record<string, never>;
+  'cli:codex.lineAndNative': Record<string, never>;
+  'cli:codex.linePrint': Record<string, never>;
   'cli:codex.yoloConflict': Record<string, never>;
   'cli:codex.notEnabled': Record<string, never>;
-  'cli:codex.frameTooLarge': Record<string, never>;
-  'cli:codex.offline': Record<string, never>;
-  'cli:codex.yoloOn': Record<string, never>;
-  'cli:codex.runUnsandboxed': Record<string, never>;
-  'cli:codex.session': { id: Value };
-  'cli:codex.sessionYolo': { id: Value };
-  'cli:codex.tunnelLostStopped': Record<string, never>;
-  'cli:codex.tunnelLost': Record<string, never>;
-  'cli:codex.ccdtCommand': { command: Value };
-  'cli:codex.noProjectCodex': Record<string, never>;
-  'cli:codex.noProjectCodexLine': Record<string, never>;
-  'cli:codex.needsTerminal': Record<string, never>;
-  'cli:codex.fullScreenTerminal': Record<string, never>;
-  'cli:codex.linePrint': Record<string, never>;
-  'cli:codex.imageNative': Record<string, never>;
-  'cli:codex.noNative': Record<string, never>;
-  'cli:codex.modelNative': Record<string, never>;
-  'cli:codex.bundledFailed': Record<string, never>;
-  'cli:codex.explicitFailed': Record<string, never>;
-  'cli:codex.startTimeout': Record<string, never>;
-  'cli:codex.localChannel': Record<string, never>;
-  'cli:codex.executorOffline': Record<string, never>;
-  'cli:codex.badSession': Record<string, never>;
-  'cli:codex.upgradeLocal': Record<string, never>;
-  'cli:codex.badExecutorPort': Record<string, never>;
-  'cli:codex.executorClosed': Record<string, never>;
-  'cli:codex.attachmentTooLarge': Record<string, never>;
-  'cli:codex.attachmentType': Record<string, never>;
-  'cli:codex.skillDisabled': Record<string, never>;
-  'cli:codex.localClosed': Record<string, never>;
-  'cli:codex.callTimeout': { method: Value };
-  'cli:codex.sessionClosed': Record<string, never>;
   'cli:codex.allowTool': { tool: Value; arguments: Value };
-  'cli:codex.toolDenied': Record<string, never>;
-  'cli:codex.commandRunning': Record<string, never>;
-  'cli:codex.attachmentsTooLarge': Record<string, never>;
+  'cli:codex.badSession': Record<string, never>;
   'cli:codex.allowCommand': Record<string, never>;
-  'cli:codex.firstMessageTooLarge': Record<string, never>;
-  'cli:codex.allowUnsandboxed': { command: Value };
+  'cli:codex.fullScreenTerminal': Record<string, never>;
+  'cli:codex.noSessionId': Record<string, never>;
+  'cli:codex.tunnelLostStopped': Record<string, never>;
+  'cli:codex.bundledFailed': Record<string, never>;
+  'cli:codex.executorOffline': Record<string, never>;
+  'cli:codex.badExecutorPort': Record<string, never>;
+  'cli:codex.runUnsandboxed': Record<string, never>;
+  'cli:codex.callTimeout': { method: Value };
+  'cli:codex.modelNative': Record<string, never>;
+  'cli:codex.yoloOn': Record<string, never>;
+  'cli:codex.explicitFailed': Record<string, never>;
+  'cli:codex.upgradeLocal': Record<string, never>;
+  'cli:codex.skillDisabled': Record<string, never>;
+  'cli:codex.commandRunning': Record<string, never>;
+  'cli:codex.frameTooLarge': Record<string, never>;
+  'cli:codex.attachmentTooLarge': Record<string, never>;
+  'cli:codex.noProjectCodexLine': Record<string, never>;
+  'cli:codex.toolDenied': Record<string, never>;
   'cli:codex.allowWrite': { method: Value; path: Value };
-  'cli:codex.refused': Record<string, never>;
   'common:language.title': Record<string, never>;
   'common:language.detail': Record<string, never>;
   'common:language.system': Record<string, never>;
@@ -6523,6 +6621,8 @@ export type Messages = {
   'desktop:forward.portUsed': { port: Value };
   'desktop:forward.tooMany': { count: Value };
   'desktop:bg.quitQuestion': { count: number };
+  'desktop:bg.quitWorking': { count: number };
+  'desktop:bg.quitWaiting': { count: number };
   'desktop:bg.quitConfirm': Record<string, never>;
   'desktop:bg.leaveConfirm': Record<string, never>;
   'desktop:mcp.invalidName': { max: Value };
@@ -6672,11 +6772,24 @@ export type Messages = {
   'files:delete.oneRemote': { name: Value };
   'files:delete.many': { count: number };
   'files:preview': Record<string, never>;
+  'files:previewPane': Record<string, never>;
   'files:openEditor': Record<string, never>;
   'files:reveal': Record<string, never>;
   'files:download': Record<string, never>;
+  'files:cut': Record<string, never>;
   'files:copy': Record<string, never>;
   'files:paste': Record<string, never>;
+  'files:move.duplicate': { name: Value };
+  'files:move.copyInto': Record<string, never>;
+  'files:move.kept': Record<string, never>;
+  'files:move.expired': Record<string, never>;
+  'files:move.exists': { name: Value };
+  'files:move.into': Record<string, never>;
+  'files:clip.copied': Record<string, never>;
+  'files:clip.fetching': { name: Value };
+  'files:clip.folderElsewhere': Record<string, never>;
+  'files:clip.tooLarge': { size: Value };
+  'files:clip.failed': { error: Value };
   'files:copyPath': Record<string, never>;
   'files:upload': Record<string, never>;
   'files:refresh': Record<string, never>;
@@ -6781,6 +6894,16 @@ export type Messages = {
   'files:bg.state.running': Record<string, never>;
   'files:bg.state.stopped': Record<string, never>;
   'files:bg.state.exitCode': { code: Value };
+  'files:side.panels': Record<string, never>;
+  'files:side.newTab': Record<string, never>;
+  'files:side.running': { count: Value };
+  'files:side.address': Record<string, never>;
+  'files:side.open': Record<string, never>;
+  'files:side.recent': Record<string, never>;
+  'files:side.newPage': Record<string, never>;
+  'files:side.noneRunning': Record<string, never>;
+  'files:side.file': Record<string, never>;
+  'files:side.page': Record<string, never>;
   'help:groups.start': Record<string, never>;
   'help:groups.daily': Record<string, never>;
   'help:groups.devices': Record<string, never>;
@@ -6970,6 +7093,7 @@ export type Messages = {
   'help:articles.sessions.blocks.list2.1': Record<string, never>;
   'help:articles.sessions.blocks.list3.0': Record<string, never>;
   'help:articles.sessions.blocks.list3.1': Record<string, never>;
+  'help:articles.sessions.blocks.list3.2': Record<string, never>;
   'help:articles.sessions.blocks.tip1.title': Record<string, never>;
   'help:articles.sessions.blocks.tip1.text': Record<string, never>;
   'help:articles.sessions.blocks.export': Record<string, never>;
@@ -6991,6 +7115,8 @@ export type Messages = {
   'help:articles.conversation.blocks.queue': Record<string, never>;
   'help:articles.conversation.blocks.queueActions.0': Record<string, never>;
   'help:articles.conversation.blocks.queueActions.1': Record<string, never>;
+  'help:articles.conversation.blocks.subagents': Record<string, never>;
+  'help:articles.conversation.blocks.subagentsUsage': Record<string, never>;
   'help:articles.conversation.blocks.queueUsage': Record<string, never>;
   'help:articles.conversation.blocks.tasks': Record<string, never>;
   'help:articles.conversation.blocks.p2': Record<string, never>;
@@ -7367,6 +7493,8 @@ export type Messages = {
   'help:articles.agents.blocks.table1.rows.2.1': Record<string, never>;
   'help:articles.agents.blocks.table1.rows.3.0': Record<string, never>;
   'help:articles.agents.blocks.table1.rows.3.1': Record<string, never>;
+  'help:articles.agents.blocks.table1.rows.4.0': Record<string, never>;
+  'help:articles.agents.blocks.table1.rows.4.1': Record<string, never>;
   'help:articles.agents.blocks.tip1.title': Record<string, never>;
   'help:articles.agents.blocks.tip1.text': Record<string, never>;
   'help:articles.acp.title': Record<string, never>;
@@ -7383,6 +7511,7 @@ export type Messages = {
   'help:articles.acp.blocks.list1.4': Record<string, never>;
   'help:articles.acp.blocks.list1.5': Record<string, never>;
   'help:articles.acp.blocks.list1.6': Record<string, never>;
+  'help:articles.acp.blocks.list1.7': Record<string, never>;
   'help:articles.acp.blocks.note1.title': Record<string, never>;
   'help:articles.acp.blocks.note1.text': Record<string, never>;
   'help:articles.quota.title': Record<string, never>;
@@ -7454,8 +7583,6 @@ export type Messages = {
   'help:articles.settings.blocks.table3.rows.1.1': Record<string, never>;
   'help:articles.settings.blocks.table3.rows.2.0': Record<string, never>;
   'help:articles.settings.blocks.table3.rows.2.1': Record<string, never>;
-  'help:articles.settings.blocks.table3.rows.3.0': Record<string, never>;
-  'help:articles.settings.blocks.table3.rows.3.1': Record<string, never>;
   'help:articles.settings.blocks.actions1.0': Record<string, never>;
   'help:articles.settings.blocks.version': Record<string, never>;
   'help:articles.settings.blocks.p2': Record<string, never>;
@@ -7536,7 +7663,10 @@ export type Messages = {
   'help:articles.unattended.blocks.p2': Record<string, never>;
   'help:articles.unattended.blocks.limit': Record<string, never>;
   'help:articles.unattended.blocks.p3': Record<string, never>;
-  'help:articles.unattended.blocks.prompts2.items.0.text': Record<string, never>;
+  'help:articles.unattended.blocks.limitList.0': Record<string, never>;
+  'help:articles.unattended.blocks.limitList.1': Record<string, never>;
+  'help:articles.unattended.blocks.limitList.2': Record<string, never>;
+  'help:articles.unattended.blocks.limitList.3': Record<string, never>;
   'help:articles.unattended.blocks.p4': Record<string, never>;
   'help:articles.unattended.blocks.recipe': Record<string, never>;
   'help:articles.unattended.blocks.steps1.0.title': Record<string, never>;
@@ -7549,6 +7679,7 @@ export type Messages = {
   'help:articles.unattended.blocks.steps1.3.title': Record<string, never>;
   'help:articles.unattended.blocks.steps1.3.text': Record<string, never>;
   'help:articles.unattended.blocks.steps1.3.action': Record<string, never>;
+  'help:articles.unattended.news.limit': Record<string, never>;
   'help:articles.model-settings.title': Record<string, never>;
   'help:articles.model-settings.lead': Record<string, never>;
   'help:articles.model-settings.words': Record<string, never>;
@@ -7841,6 +7972,7 @@ export type Messages = {
   'nav:activity.question': Record<string, never>;
   'nav:activity.approval': Record<string, never>;
   'nav:activity.queuePaused': Record<string, never>;
+  'nav:activity.limit': Record<string, never>;
   'nav:unknownDevice': Record<string, never>;
   'nav:showMore': { count: number };
   'nav:unpin': Record<string, never>;
@@ -7911,6 +8043,8 @@ export type Messages = {
   'nav:notice.approval': Record<string, never>;
   'nav:notice.terminalWaiting': Record<string, never>;
   'nav:notice.taskFailed': Record<string, never>;
+  'nav:notice.limit': Record<string, never>;
+  'nav:notice.limitBody': { title: Value; at: Value };
   'nav:notice.mcpFailed': { name: Value };
   'nav:notice.bgFailed': { name: Value };
   'nav:notice.bgFailedCode': { code: Value };
@@ -8129,6 +8263,7 @@ export type Messages = {
   'service:queue.full': Record<string, never>;
   'service:queue.gone': Record<string, never>;
   'service:queue.compact': Record<string, never>;
+  'service:session.agentUnavailable': Record<string, never>;
   'service:session.manageRunActive': Record<string, never>;
   'service:session.updateFailed': Record<string, never>;
   'service:session.forkRunActive': Record<string, never>;
@@ -8229,6 +8364,7 @@ export type Messages = {
   'service:tool.endedUnknown': Record<string, never>;
   'service:status.readFailed': Record<string, never>;
   'service:status.readTimeout': Record<string, never>;
+  'service:status.quotaNotApplicable': Record<string, never>;
   'service:web.rateLimited': Record<string, never>;
   'service:web.wrongProof': Record<string, never>;
   'service:web.signedOut': Record<string, never>;
@@ -8330,6 +8466,25 @@ export type Messages = {
   'service:codex.badTerminalMessage': Record<string, never>;
   'service:codex.attachmentPath': Record<string, never>;
   'service:terminalStatus.clientDirectory': { path: Value };
+  'session:agent.history': { count: Value };
+  'session:agent.hideHistory': Record<string, never>;
+  'session:agent.title': Record<string, never>;
+  'session:agent.back': Record<string, never>;
+  'session:agent.open': Record<string, never>;
+  'session:agent.readOnly': Record<string, never>;
+  'session:agent.toggle': { count: Value };
+  'session:agent.running': Record<string, never>;
+  'session:agent.completed': Record<string, never>;
+  'session:agent.stopped': Record<string, never>;
+  'session:agent.failed': Record<string, never>;
+  'session:agent.unknown': Record<string, never>;
+  'session:agent.empty': Record<string, never>;
+  'session:agent.preparing': Record<string, never>;
+  'session:agent.truncated': Record<string, never>;
+  'session:agent.retry': Record<string, never>;
+  'session:agent.request': Record<string, never>;
+  'session:agent.approval': Record<string, never>;
+  'session:agent.offline': Record<string, never>;
   'session:terminal.working': Record<string, never>;
   'session:terminal.waiting': Record<string, never>;
   'session:terminal.open': Record<string, never>;
@@ -8574,6 +8729,9 @@ export type Messages = {
   'session:composer.project': Record<string, never>;
   'session:composer.plain': Record<string, never>;
   'session:composer.branch': Record<string, never>;
+  'session:composer.surfaceSdk': Record<string, never>;
+  'session:composer.surfaceCli': Record<string, never>;
+  'session:composer.surfaceCliOn': { holder: Value };
   'session:composer.toTerminal': Record<string, never>;
   'session:composer.terminalWaiting': Record<string, never>;
   'session:composer.placeholder': Record<string, never>;
@@ -8785,6 +8943,9 @@ export type Messages = {
   'session:memory.session.own': Record<string, never>;
   'session:memory.session.plain': Record<string, never>;
   'session:memory.session.hint': Record<string, never>;
+  'session:limit.continues': { at: Value };
+  'session:limit.resets': { at: Value };
+  'session:limit.label': Record<string, never>;
   'settings:wait.connect.title': Record<string, never>;
   'settings:wait.connect.detail': Record<string, never>;
   'settings:wait.ssh.title': Record<string, never>;

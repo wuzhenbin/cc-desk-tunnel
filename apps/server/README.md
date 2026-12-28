@@ -20,7 +20,7 @@ Linux 上的代理服务：认证客户端、管理会话、驱动官方 Claude 
 
 账号由 `native-account.ts` 驱动官方授权与状态命令；`account.token` 复用 `native-settings.ts` 的原子写入，把 setup token 存到官方用户设置的 `env.CLAUDE_CODE_OAUTH_TOKEN`，供 SDK 与交互终端共用。退出同时移除这项设置，账号变更清空额度缓存。它不出现在账号状态或常用设置响应里；生成后的 `account.token.created` 只发给发起连接一次，供用户复制，不广播或重放。`setup-token` 的屏幕重绘由已有的 xterm 组件解析，错误保留具体原因；浏览器工作台无账号变更权限。配置与验证差异见[登录方式](../../docs/native-runtime.md#登录方式)。API key 由 `credentials.ts` 保存在数据目录的 `credentials.json`，连同“当前使用”的选择；每次启动 CLI 时读一次，用 API key 时经 `apiKeyHelper` 交给这一次的 CLI，见 [API key](../../docs/native-runtime.md#api-key)。
 
-`scripts/install-linux.sh` 为普通用户准备 Node 24.22.2、官方 Claude Code 2.1.346。CLI 使用官方 npm 发布包，无二进制修改。
+`scripts/install-linux.sh` 为普通用户准备 Node 24.22.2、官方 Claude Code 2.1.354。CLI 使用官方 npm 发布包，无二进制修改。
 
 开发部署用 `scripts/deploy-linux.mjs`：通过可信 SSH 传输应用与私有配置，生成 IP 可用的固定自签证书，原生服务 WSS 监听 `PROXY_PORT`。生产只需放行这一个端口，通往 Windows 的 SSH 端口只监听 Linux `127.0.0.1`。
 
@@ -33,7 +33,7 @@ Linux 上的代理服务：认证客户端、管理会话、驱动官方 Claude 
 - 工具进度来自原生 `tool_progress`；Bash 输出按原生工具结果展示，不承诺每行 stdout 实时接出。
 - 原生 session ID / resume / abort 均由官方组件管理。改名 / 删除已有原生会话先调用官方 renameSession / deleteSession，再更新代理索引；原生更新失败保留代理记录，运行中禁止管理。
 - 默认请求原生 auto，可选 default / plan / acceptEdits；回传 requested / actual 模式，不自建 AI 审批。原生 canUseTool 仍转发需要用户的请求。
-- `src/native-controls.ts` 转接初始化的模型目录、命名账号字段、原生上下文摘要与用量；实验额度接口独立隔离、五秒超时，状态获取失败不让完成的任务失败。按模型的每周额度（如 Max 订阅的 Fable）以 `seven_day:<模型>` 命名，与其他每周窗口一样划分统计周期。累计 token / CLI 费用估算不冒充当前上下文 / 提供方账单；API 无订阅额度时明确不可用。`claude setup-token` 的长期令牌（`CLAUDE_CODE_OAUTH_TOKEN`）只有推理权限，额度接口报告不适用；这时改用 CLI 在消息流里转交的 `rate_limit_event`（它自己的模型请求带回的额度），不另发请求。一个账号服务所有会话，最近一次读数供各会话共用，记在服务进程内，重启后要等下一次请求才有；窗口过了重置时间即不再显示，读数按登录分开（账号、组织、令牌来源等），项目设置里换用 API key 或其他令牌的会话、换登录后仍在运行的旧会话，都不会混用或覆盖别的登录的读数。消息流里按模型的每周窗口不带模型名，保留原名 `seven_day_overage_included`，不按原生 `/usage` 猜成 `seven_day:<模型>`。
+- `src/native-controls.ts` 转接初始化的模型目录、命名账号字段、原生上下文摘要与用量；实验额度接口独立隔离、五秒超时，状态获取失败不让完成的任务失败。按模型的每周额度（如 Max 订阅的 Fable）以 `seven_day:<模型>` 命名，与其他每周窗口一样划分统计周期。累计 token / CLI 费用估算不冒充当前上下文 / 提供方账单；API 无订阅额度时明确不可用。`claude setup-token` 的长期令牌（`CLAUDE_CODE_OAUTH_TOKEN`）只有推理权限，额度接口报告不适用；这时改用 CLI 在消息流里转交的 `rate_limit_event`（它自己的模型请求带回的额度），不另发请求；数值不变时 CLI 不发，所以读数的时间是最近一次变化。用户主动刷新而没有读到额度时，请求以失败答复并说明原因（不适用、超时、读取失败），会话的其他读数照常记录。一个账号服务所有会话，最近一次读数供各会话共用，记在服务进程内，重启后要等下一次请求才有；窗口过了重置时间即不再显示，读数按登录分开（账号、组织、令牌来源等），项目设置里换用 API key 或其他令牌的会话、换登录后仍在运行的旧会话，都不会混用或覆盖别的登录的读数。消息流里按模型的每周窗口不带模型名，保留原名 `seven_day_overage_included`，不按原生 `/usage` 猜成 `seven_day:<模型>`。
 - 会话 model / effort 偏好在下轮传给 SDK，实际值仅按原生报告展示。主动压缩发送原生 `/compact`，转接真实 compact boundary，不自行总结上下文。命令目录带说明、参数提示与别名传给客户端，去掉 CLI 标为只用于其终端的命令，并随 `commands_changed` 更新；`/context`、`/usage` 这类本地命令的输出（`local_command_output`）作为一条回复显示。
 - 原生持久化开启；恢复前官方 getSessionInfo 验证上下文存在，不存在则明确失败，不用 GUI 历史重建。每轮回传原生保存状态。
 - 不改 CLI 或注入代码；已安装可执行文件与官方同版本 Linux 包 SHA256 一致，实际进程 / 环境核对见[原生运行](../../docs/native-runtime.md)。
@@ -46,13 +46,15 @@ Linux 上的代理服务：认证客户端、管理会话、驱动官方 Claude 
 
 ## 实现与验证
 
-- 模块：`main.ts` / `config.ts` 读环境并启动；`server.ts` 是连接与命令的唯一入口；`store.ts` 持久化；`claude.ts`（SDK 运行）、`claude-stream.ts`（原生消息转协议事件）、`native-input.ts`（运行中追加输入）、`native-controls.ts`（账号 / 模型 / 额度）、`native-terminal.ts`、`native-account.ts`、`credentials.ts`（API key 与当前使用的凭据）、`login-expiry.ts`（登录到期提醒）、`native-onboarding.ts` 组成原生适配；`tunnel.ts` 管执行通道与 SSH 配置，`forward-command.ts` 与 `bg-command.ts` 分别是会话里的端口转发与后台服务命令及服务端套接字监听；`auto-mode.ts` 是写给自动审批的会话电脑与项目目录；`removal-check.ts`、`removal-hook.ts` 在发往设备的命令里查官方会问的删除，`approval-countdown.ts` 照官方终端给这类询问限时；`confinement.ts` 用 Landlock 限制服务启动的 Claude Code 与插件命令；`shared-memory.ts` 让同一项目共用一份记忆：组目录、启动设置里的 `autoMemoryDirectory`、加入时只读归并原有记忆（成组规则在 `store.ts`）；`usage.ts` 收集调用统计，每次请求记在它的会话当时所在的电脑名下，会话之后换了电脑也不改；`simulation.ts` 是离线模拟；`errors.ts` 是可回给客户端的错误。
+- 模块：`main.ts` / `config.ts` 读环境并启动；`server.ts` 是连接与命令的唯一入口；`store.ts` 持久化；`claude.ts`（SDK 运行）、`claude-stream.ts`（原生消息转协议事件）、`native-input.ts`（运行中追加输入）、`native-controls.ts`（账号 / 模型 / 额度）、`native-terminal.ts`、`native-account.ts`、`credentials.ts`（API key 与当前使用的凭据）、`login-expiry.ts`（登录到期提醒）、`native-onboarding.ts` 组成原生适配；`tunnel.ts` 管执行通道与 SSH 配置，`forward-command.ts`、`bg-command.ts` 与 `sql-command.ts` 分别是会话里的端口转发、后台服务与数据库查询命令及服务端套接字监听，共用的套接字与脚本在 `session-command.ts`；`sql-query.ts` 给每次查询起一个进程并排队，`sql-process.ts` 是那个进程（只读打开、逐列授权、内存与输出上限），`sql-tables.ts` 是可查的表，新增的表要在那里归类，否则测试不过；`auto-mode.ts` 是写给自动审批的会话电脑与项目目录；`removal-check.ts`、`removal-hook.ts` 在发往设备的命令里查官方会问的删除，`approval-countdown.ts` 照官方终端给这类询问限时；`confinement.ts` 用 Landlock 限制服务启动的 Claude Code 与插件命令；`shared-memory.ts` 让同一项目共用一份记忆：组目录、启动设置里的 `autoMemoryDirectory`、加入时只读归并原有记忆（成组规则在 `store.ts`）；`usage.ts` 收集调用统计，每次请求记在它的会话当时所在的电脑名下，会话之后换了电脑也不改；`simulation.ts` 是离线模拟；`errors.ts` 是可回给客户端的错误。
 - `src/landlock-run.py`：在 Landlock 规则集里启动一个程序：列出的路径读写不了，`--open` 放开其中的一部分，`--read-only` 只能读。文件面板的 `sftp-server`、Claude Code 和插件命令都经它运行。
 - `src/files.ts`：文件面板的服务端。一条文件连接（首帧 `files.attach`）交给 ssh2 的 SSH 服务端，SFTP 子系统按环境变量 `CC_DESK_TUNNEL_FILES` 接到容器自己的 `sftp-server`（镜像装 `openssh-sftp-server`），或经设备入口的配置运行 `ssh -s device sftp`。Linux 上先用 `landlock-run.py --probe` 试内核的 Landlock，可用时 `sftp-server` 经这个启动器运行，受保护的路径见[部署与安全边界](../../docs/deployment.md)。连接或通道结束时结束子进程。Windows 开发时用 Git for Windows 带的 `sftp-server`（Windows 自带的那个不能接在管道上）。
 - `src/server.ts`：认证、请求、连接归属和广播；每类命令一个处理函数，`execute` 只做分发。模拟器在 `src/simulation.ts`。三种场景为聊天、一次 PowerShell 审批、上游错误。PowerShell 仅显示固定 `Get-Location` 和模拟结果，从不创建命令进程。
 - `src/message-queue.ts`：按会话保存排队消息和压缩请求，每轮结束后提交一条。停止、失败或服务重启后暂停，恢复后继续。
+- `src/usage-limit.ts`：套餐额度用尽的会话，等重置后自动继续（见[原生运行](../../docs/native-runtime.md#额度用尽后自动继续)）。等待、计时、重试都在这里；`server.ts` 只接上“继续”和几处取消。
 - `src/store.ts`：Node 24 内置 SQLite / WAL，摘要与原始事件分表、每事件事务落盘，不逐 token 重写整份历史。旧 UTF-8 JSON 一次性事务导入、原文件保留作迁移备份；日后备份以 SQLite 和原生 CLI 存储为准。启动恢复未结束轮次，不重放。
-- 状态读取不改变会话的最近使用时间。升级时修正旧的活动时间和用量周期边界，原始事件与调用记录保留。提前重置的时间靠额度读数推断，历史读数缺失时不能精确恢复。
+- 状态读取不改变会话的最近使用时间。升级时修正旧的活动时间和用量周期边界，原始事件与调用记录保留。用量周期的起点由重置时间减去周期长度得出，每次读数重算；提前重置（重置时间不变、已用比例骤降）要持续 10 分钟才成立，起点取骤降前最后一次读数。历史读数缺失时，升级前成立的提前重置不能恢复，按重置时间算。
+- 每次额度读数按来源（`reply` 回复、`terminal` 终端状态栏、`query` 主动查询）存进 `quota_readings`，没查到的记原因，同一来源没有变化的不重复存；保留期与行数上限同 `api_requests`，不含账号标识。
 - 登录只发会话目录，打开会话取最近页且仅订阅当前会话；向上加载完整轮次。1000 事件 / 512 KiB（UTF-8 字节）软预算，单个大轮次不切断；重连小差量按游标补齐，大差量回到最近页。客户端缓存读过的历史：`ready` 带持久的 `historyId`（改写历史的迁移在同一事务里换新），订阅可带最后一条的时间供核对，对不上回最近页并标 `reset`；向上翻页可带 `afterSequence` 只取客户端没有的一段。分页用现有索引寻找轮次，只统计填满当前页所需的正文大小；原生状态刷新不阻挡订阅和翻页，改名、删除、分叉期间仍互斥。
 - `src/history-delivery.ts` 交付历史：小页直接发送，大页切成最多 32 Ki UTF-16 code units 的 JSON 文本块，最多 4 块在途，接收端确认一块再补一块。首屏、向前翻页、断线补读沿用完整轮次和原游标；订阅同时捕获未完成输出，客户端收齐后按原顺序衔接后续事件。切换、取消、断连或连续 30 秒未确认会释放该页。
 - 历史快照及历史块在控制连接协商成功后使用标准 `permessage-deflate` 压缩，沿用组件默认压缩级别和小消息阈值，消息间不复用压缩上下文。服务端其他事件和控制响应不压缩；不支持扩展的连接仍可读取同样内容。SSH 执行通道仍关闭压缩。历史分批限制主动排队量，不提供独立 TCP 流的隔离，也不限制实时工具结果的大小。

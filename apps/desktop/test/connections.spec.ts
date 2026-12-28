@@ -112,6 +112,47 @@ async function signIn(page: Page, values: { url?: string; token?: string }) {
   await page.getByRole('button', { name: '连接', exact: true }).click();
 }
 
+test('Electron: a lost renderer reconnects in the same window after sign-in', async () => {
+  test.skip(process.platform !== 'win32', 'Windows desktop smoke test');
+  test.setTimeout(90_000);
+  const desk = program('profile-recover-renderer');
+  const { serverUrl, token } = connection();
+  try {
+    const application = await desk.start('--disable-breakpad');
+    await signIn(await application.firstWindow(), { url: serverUrl, token });
+    await connected(await connectionWindow(application));
+    await expect.poll(() => titles(application)).toHaveLength(1);
+    const before = await application.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]!;
+      const pid = window.webContents.getOSProcessId();
+      window.webContents.forcefullyCrashRenderer();
+      return { id: window.id, pid };
+    });
+    // The Playwright page belonged to the process that just died.
+    await expect
+      .poll(
+        async () =>
+          application.evaluate(async ({ BrowserWindow }, before) => {
+            const window = BrowserWindow.fromId(before.id);
+            if (!window || window.webContents.isCrashed()) return false;
+            const contents = window.webContents;
+            if (!contents.getOSProcessId() || contents.getOSProcessId() === before.pid)
+              return false;
+            return contents
+              .executeJavaScript(
+                "document.querySelector('.connection-status')?.textContent.includes('已连接')",
+              )
+              .catch(() => false);
+          }, before),
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+    expect(await titles(application)).toHaveLength(1);
+  } finally {
+    await desk.close();
+  }
+});
+
 test('Electron: a sign-in window signs in to a service in its own process, one window to a service', async () => {
   test.skip(process.platform !== 'win32', 'Windows desktop smoke test');
   // Starts of the program one after another, each some seconds.
@@ -286,6 +327,11 @@ test('Electron: a sign-in window signs in to a service in its own process, one w
     await page.evaluate(() => window.desktop!.setBusy([]));
     await expect(second2.locator('.elsewhere-bar')).toHaveCount(0);
 
+    // How a window is laid out is its own: the panel opened beside one conversation is not the other window's.
+    const panel = (target: Page) => target.getByRole('complementary', { name: '文件' });
+    await page.getByRole('button', { name: /打开文件面板/ }).click();
+    await expect(panel(page)).toBeVisible();
+
     // A choice made in one window is the other's within seconds; how the window closes is the computer's.
     await settings(second2, '外观');
     const stats = (target: Page) =>
@@ -294,7 +340,11 @@ test('Electron: a sign-in window signs in to a service in its own process, one w
     await settings(page, '外观');
     await stats(page).click();
     await expect(stats(second2)).toBeChecked();
-    await section(second2, '常规');
+    // The choice came with no panel: the other window's stays closed.
+    await second2.getByRole('button', { name: '会话', exact: true }).click();
+    await expect(second2.getByRole('textbox', { name: '消息' })).toBeVisible();
+    await expect(panel(second2)).toHaveCount(0);
+    await settings(second2, '常规');
     await second2.getByRole('switch', { name: '关闭窗口时留在后台', exact: true }).click();
     await expect
       .poll(

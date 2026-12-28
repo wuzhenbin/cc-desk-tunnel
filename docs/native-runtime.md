@@ -4,17 +4,17 @@
 
 ## 本体与外层
 
-本项目按固定版本从官方 npm 安装 `@anthropic-ai/claude-code`（当前 2.1.346）。不改写 CLI、替换内部工具或注入代码；自动与手动审批均交给原生处理。
+本项目按固定版本从官方 npm 安装 `@anthropic-ai/claude-code`（当前 2.1.354）。不改写 CLI、替换内部工具或注入代码；自动与手动审批均交给原生处理。
 
-外层采用官方 Agent SDK 0.3.346，指定 `pathToClaudeCodeExecutable`，经官方双向 stream-json / stdio 控制接口传递用户输入、公开事件、审批与取消。SDK 自身使用真实 `CLAUDE_CODE_ENTRYPOINT=sdk-ts`、版本标记与 `--permission-prompt-tool stdio`；这是原生 stdio 请求 / 回复入口，不是 MCP 工具。没有伪装成交互式终端，也没有覆盖官方标记。
+外层采用官方 Agent SDK 0.3.354，指定 `pathToClaudeCodeExecutable`，经官方双向 stream-json / stdio 控制接口传递用户输入、公开事件、审批与取消。SDK 自身使用真实 `CLAUDE_CODE_ENTRYPOINT=sdk-ts`、版本标记与 `--permission-prompt-tool stdio`；这是原生 stdio 请求 / 回复入口，不是 MCP 工具。没有伪装成交互式终端，也没有覆盖官方标记。
 
-给 CLI 的设置和设备上的 MCP 服务器都经命令行（`--settings`、`--mcp-config`）交给它，显式设 `settingsDelivery` 与 `mcpServersDelivery` 为 `argv`。SDK 0.3.346 默认把 MCP 服务器经 stdin 交给 CLI，设置将来也会默认改走 stdin，而这要求 CLI 2.1.326 / 2.1.327 及以后；用户在“自定义 Claude Code 版本”里装的更旧版本收到这种方式会起不来（2.1.321 实测：带 MCP 的会话报 “too old to read MCP servers over stdin” 后结束）。命令行上的内容同机的其他系统用户可以读到：服务端自己放进去的设置不含凭据（API key 经环境变量交给 CLI，见 [API key](#api-key)），MCP 部分只有回环地址、项目路径和会话 ID；提供方配置文件（`CLAUDE_SETTINGS_PATH`）里写的东西会原样上命令行，与之前相同。
+给 CLI 的设置和设备上的 MCP 服务器都经命令行（`--settings`、`--mcp-config`）交给它，显式设 `settingsDelivery` 与 `mcpServersDelivery` 为 `argv`。SDK 0.3.354 默认把 MCP 服务器经 stdin 交给 CLI，设置将来也会默认改走 stdin，而这要求 CLI 2.1.326 / 2.1.327 及以后；用户在“自定义 Claude Code 版本”里装的更旧版本收到这种方式会起不来（2.1.321 实测：带 MCP 的会话报 “too old to read MCP servers over stdin” 后结束）。命令行上的内容同机的其他系统用户可以读到：服务端自己放进去的设置不含凭据（API key 经环境变量交给 CLI，见 [API key](#api-key)），MCP 部分只有回环地址、项目路径和会话 ID；提供方配置文件（`CLAUDE_SETTINGS_PATH`）里写的东西会原样上命令行，与之前相同。
 
 模型列表来自 CLI 初始化，桌面端不维护型号名单。CLI 按账号和提供方使用官方动态目录或内置目录；SDK 的 `supportedModels()` 返回初始化快照。空闲时“刷新模型列表”启动新的 CLI 读取状态。动态目录可带来新型号，内置目录和能力支持仍随 CLI 版本更新。
 
 代理有意变化限于外层：稳定 cwd / session ID、追加的会话提示词、用户选择的审批模式、发往设备的命令上补的删除检查（PreToolUse 钩子，只让 CLI 多问，见[架构](architecture.md#关键决定)；终端的设置写明 `disableAllHooks: false`，用户设置里关掉钩子时，终端仍运行它和汇报状态的钩子，用户自己的钩子也照常运行）、可选的提供方 settings、公开增量输出、思考摘要显示（无界面运行不读 `showThinkingSummaries`，该项开启时代为传 `--thinking-display summarized`，未设置时与交互式 CLI 一样不显示）和官方持久化 / 恢复。不设置禁用遥测的变量，不默认限制任务轮数。自动更新关闭（`DISABLE_AUTOUPDATER=1`）：CLI 版本随服务端发布固定，交互式 CLI 不再在 ccdt 里提示更新、也不再自己执行 `npm install -g`。服务读完自身配置后即从进程环境删除 `PROXY_*` / `FRPS_*` 与四个服务专用的 `CLAUDE_*` 变量，原生 CLI、其 shell 与控制终端继承到的只有宿主环境本身（容器内为 `HOME`、`PATH` 等），不含代理 token 或部署配置；用户有意放进环境的其他变量原样保留。这只避免无意带出：CLI 与服务同属一个 Linux 用户，读不到服务的配置文件靠的是内核的 Landlock（见[部署与安全边界](deployment.md#信任边界)），不是多用户隔离。对“内层完全不变”的工程解释是同一原生可执行与 agent 引擎，不是声称 headless / SDK 和终端 TTY 环境或未公开服务端判断逐项相同。
 
-后台任务（后台 Bash 命令、子代理）活在 CLI 进程里，任务结束时 CLI 自己开始下一轮。一轮结束时若还有后台任务，服务端不关闭 CLI：运行状态改为“等待后台任务”，界面把这一轮视为已完成，列出任务并可逐个结束，期间可以继续发消息。任务结束后 CLI 开始的那一轮照常显示；任务全部结束且没有新的一轮时运行结束。停止运行会结束 CLI，后台任务随之终止。任务列表取自 SDK 的 `background_tasks_changed` 消息，不计标记为 ambient 的任务；结束单个任务用 SDK 的 `stopTask`。
+后台任务（后台 Bash 命令、子代理）活在 CLI 进程里，任务结束时 CLI 自己开始下一轮。一轮结束时若还有后台任务，服务端不关闭 CLI：运行状态改为“等待后台任务”，界面把这一轮视为已完成，列出任务并可逐个结束，期间可以继续发消息。任务结束后 CLI 开始的那一轮照常显示；任务全部结束且没有新的一轮时运行结束。停止运行会结束 CLI，后台任务随之终止。整个运行要结束时（电脑离线超时或主动离开、服务关闭、只剩后台任务时停止、停止这一轮得不到回应），服务端先让 CLI 中断这一轮并取消它手里还没接收的插话（`interrupt` 的 `cancelQueued`；没有这项能力的旧 CLI 先逐条撤回再中断），后台子代理也随之停止，最多等 1.5 秒，然后才关闭它的输入。直接关闭的话，SDK 留给 CLI 退出的约两秒里，它还会重试请求、执行工具、接收插话（CLI 2.1.354 实测）。任务列表取自 SDK 的 `background_tasks_changed` 消息，不计标记为 ambient 的任务；结束单个任务用 SDK 的 `stopTask`。
 
 `ccdt` 的终端另外用 node-pty 启动同一 CLI 交互式入口，不走 SDK、不设置 SDK 入口标记、不启动通用 shell。正常 flags / 私有提供方 env / 追加的会话提示词属于外层配置；用户已有 settings.env 原样复用。键盘与画面经 WSS 接至用户自己的终端，不解释 OAuth 内容或存储终端日志。终端接着会话的原生会话（`--resume`，或以会话 ID 新建）。hooks 报告终端在做什么，也给出 CLI 记录的位置：服务端在记录变动时（所在目录的变更通知；系统不给通知时退回定时查看）只读新写的行，分段记入会话，一轮结束时直接结算已读的内容；只有记录被改写，或对话接在更早的条目上（回退）时，才经 SDK 完整读一遍。轮次结束时按状态行和本轮的 usage 记下上下文与缓存时长，供空闲提醒使用。
 
@@ -25,6 +25,15 @@
 每次模型调用的统计来自 CLI 自带的 OpenTelemetry 日志导出（`claude_code.api_request`）：服务在环回地址起接收端，只给自己启动的 CLI 进程设置 `CLAUDE_CODE_ENABLE_TELEMETRY` 与 `OTEL_*LOGS*` 变量，只保存模型、token、费用估算、耗时与会话 ID，不保存账号标识和内容；未开启提示词 / 回复导出。费用是 CLI 按 API 价格的估算，不是订阅账单。
 
 运行中补充复用 SDK async user input，保持同一原生进程与 session ID；human origin 不把用户补充伪装成工具输出或系统提醒。原生可在工具间采纳或合并输入，回执通过消息 UUID 同步；一轮之内怎么调度归原生，代理不另做调度 / 记忆。什么时候开始新的一轮本来就由代理决定（发消息、空闲压缩、继续），用户选择排队的消息也在这一步上：它们不进这条输入，由代理存在会话的队列里，运行结束（后台任务也做完）后逐条作为新的一轮提交，停止或出错后暂停，服务重启后也暂停。原生的 `priority: 'later'` 代替不了它（CLI 2.1.321 实测）：先后排进同一进程的几条会并成一轮；排着的消息只在这一轮的 CLI 进程里，停止、服务重启或会话交给终端后就没了，也列不出、排不了序；虽然能逐条撤回（`cancelAsyncMessage`），停止时也能一并取消（`interrupt` 的 `cancelQueued`）。另外它在这一轮结束时就发，不等后台任务。输入收尾、断连 / 取消及重启按实际确认程度记录，无自动重放。
+
+## 额度用尽后自动继续
+
+SDK 与 `claude -p` 在套餐额度用尽时直接结束这一轮：`rate_limit_event` 带 `status: "rejected"` 和 `resetsAt`，`result` 带 `is_error` 与 `api_error_status: 429`，只有交互式 CLI 会等到重置后自己继续（CLI 2.1.354 实测）。代理补的是同一件事：一轮这样结束后，服务端记下重置时间，重置后约 30 秒按一次现有的“继续”，对话和已经做完的步骤都在，审批照旧。用的是官方设置 `autoContinueAtUsageLimit`（未设即开）。
+
+- 等待属于会话，不分消息从哪里来，存在 SQLite 里，服务重启后接着等。重置在 24 小时以外的不等；连续三次续上后又被拒，就留给用户。普通限流、过载和 API key 计费的错误没有 `rejected` 事件，不会开始等。
+- 到时开始不了（电脑不在线、没有名额、正在升级），每 30 秒再试，重置后半小时仍不行就放弃，界面上仍是平时的“继续”。
+- 会话里开始了别的事就不再等：新消息、“继续”、压缩、换项目或电脑、换凭据、关掉设置，以及电脑最后一个连接主动离开。网络断开不算。会话的终端结束时也不再等：关掉终端就是停下。等待期间会话算忙，排队的消息不发，也不做空闲压缩。
+- 终端里用尽时由它的 CLI 自己等，服务端只从会话记录（`error: "rate_limit"` 与 `quotaLimits.resetsAt`）读出重置时间显示，不往里输入。会话在等的时候被用户在终端里打开，新开的 CLI 不知道要等，到时服务端在它空闲、提示符为空时把“继续”输进去。
 
 ## 更换项目与换电脑
 

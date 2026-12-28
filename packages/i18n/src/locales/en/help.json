@@ -285,7 +285,7 @@
     "sessions": {
       "title": "Projects and sessions",
       "lead": "A project is a folder on a computer; a session is a conversation, its context and memory kept on the server.",
-      "words": "project folder fork edit and resend pin rename export remove plain session recent",
+      "words": "project folder fork edit and resend pin rename export remove plain session recent earlier history look up sql",
       "blocks": {
         "list1": [
           "**Projects**: click + next to “Projects” in the left column to add one; you can rename it. Starting a session in `ccdt` also adds its folder as a project. Drag a project by its row to put it before or after another, or choose Move up or Move down in its right-click menu (or ⋯); pinned projects come first among this computer’s on the others too.",
@@ -297,7 +297,8 @@
         ],
         "list3": [
           "**Moving elsewhere**: click the project tag above the input box to move the session to another project or to another computer that is online. A session that has been used keeps the memory of the project it came from.",
-          "**Edit and resend**: hover over a message of yours and click “Edit and resend” to fork a new session from just before it. The original session stays; changes already made to files are not undone."
+          "**Edit and resend**: hover over a message of yours and click “Edit and resend” to fork a new session from just before it. The original session stays; changes already made to files are not undone.",
+          "**Asking about earlier work**: Claude can look up the sessions and usage kept on the server, those of every project, as in “how did we fix that sign-in error last time?”. It can only read them, not change them; what browser sign-ins keep is out of its reach."
         ],
         "tip1": {
           "title": "Right-click a session",
@@ -331,6 +332,8 @@
         },
         "queue": "Queue messages",
         "queueActions": ["Open Appearance settings", "Open Shortcuts settings"],
+        "subagents": "Viewing subagents",
+        "subagentsUsage": "The sidebar prioritizes running subagents. Expand it to see past work. Switching between subagents in this session temporarily keeps recent transcripts and reading positions. Click an Agent call or a running agent in the parent conversation. You can also expand the arrow beside a session and select a running or finished agent. The read-only view shows the assignment, tool inputs and outputs, and final reply as Claude Code saves them. Older transcripts may be unavailable. Use “Back to parent” to write, approve a request or stop a task. Respond to ccdt terminal prompts in that terminal.",
         "queueUsage": "A message sent while Claude works takes effect at its next step; a queued one waits until that turn is done and starts a turn of its own. While Claude works, press [[queueSend]] or hold the send button to queue a message (Appearance in Settings can make Enter queue instead). You can queue compaction too. Queued messages show above the message box, one line each: rest the mouse on one, or tap it on a phone, to see it whole. Drag a handle to reorder, or send, edit or delete an item. A stop, an error or a restart of the service pauses the queue: click “Continue” above it to go on; the session list marks it too. While background tasks are still running, the queue says so. For a session open in a `ccdt` terminal, queued messages wait until the terminal closes, then pause until you click “Continue”.",
         "tasks": "Task list",
         "p2": "For longer work Claude lists the steps first and ticks them off as it goes. While some are left, the list shows above the message box; click its title to fold it. `ccdt status` and ACP editors show the progress too. Newer models don’t keep a list on their own, so this server turns it on for them; turn off “Task list” in the CLI settings if you don’t want it.",
@@ -404,7 +407,7 @@
           },
           {
             "title": "Read, search and move files",
-            "text": "Click a file to open a preview tab, or double-click to keep it open; code gets syntax highlighting, folding, in-file search ([[find]]) and “Open ▾” for your editors. Copying and pasting between places moves files between computers."
+            "text": "Click to select, double-click to open, Ctrl and Shift to select more; on a wide panel the “Preview pane” shows what is selected. Code gets syntax highlighting, folding, in-file search ([[find]]) and “Open ▾” for your editors. Files copied with Ctrl+C paste into other programs, and files copied elsewhere paste into the panel with Ctrl+V. Dropped on a folder, entries behave as in Explorer: on one disk they move, to another disk they are copied, and Ctrl copies. Cutting with Ctrl+X and pasting moves files on the same disk. Between disks or computers, the panel copies files and keeps the originals."
           }
         ],
         "list1": [
@@ -568,7 +571,7 @@
         },
         "panel": "Inspecting and controlling in the app",
         "listPanel": [
-          "**Background tasks view in the side panel**: click the terminal icon in the right panel toolbar (badged with the running count) to see services grouped by computer, their exit codes, commands and live output; the desktop client can stop, restart and remove ended records, while browsers and phones can view output and stop.",
+          "**Background tasks view in the side panel**: click the “Background tasks” tab at the top of the right panel (badged with the running count) to see services grouped by computer, their exit codes, commands and live output; the desktop client can stop, restart and remove ended records, while browsers and phones can view output and stop.",
           "**In-session running badge**: services started by the current session that are still running appear above the input box; click the badge to jump straight to that service’s output."
         ],
         "actionsPanel": ["Open Background tasks"],
@@ -760,13 +763,13 @@
     "built-in-browser": {
       "title": "Built-in browser (experimental)",
       "lead": "A full browser in the side panel: yours to use, and Claude can open pages, click and fill in forms there too. You watch it work and take over whenever you like.",
-      "words": "browser web page site built-in browser click screenshot sign in cookie import Chrome sites access take over hand back pointer pick element automation MCP local development localhost certificate HTTPS not secure self-signed private connection HSTS proceed",
+      "words": "browser web page site built-in browser click screenshot sign in cookie import Chrome sites access dialogs take over hand back pointer pick element automation MCP local development localhost certificate HTTPS not secure self-signed private connection HSTS proceed",
       "blocks": {
         "fig1": "While Claude works: its tabs are a group of their own with a robot mark, the one it works on and the bar below take Claude’s colour, and its pointer is on the page; take over at the bottom right.",
         "steps1": [
           {
             "title": "Open it",
-            "text": "The globe button at the top of the side panel switches between files and the browser. Tabs, the address bar, find in page, zoom, downloads and history work as in any browser.",
+            "text": "The side panel has one row of tabs at the top: files, background tasks and each web page. + opens a new tab: type an address in its box, or click “Browser” for a blank page. The address bar, find in page, zoom, downloads and history work as in any browser.",
             "action": "Open the browser"
           },
           {
@@ -775,7 +778,7 @@
           },
           {
             "title": "Watch it work",
-            "text": "With the panel open you see its pointer and every step. To do something yourself choose “Take over”, then “Hand back to Claude”."
+            "text": "With the panel open you see its pointer and every step. To do something yourself choose “Take over”, then “Hand back to Claude”. Alerts and confirmation requests stay in their own tab. A dot marks one waiting out of view. Claude reads and closes alerts and can answer confirmations. You can answer first or take over."
           }
         ],
         "prompts1": {
@@ -971,7 +974,7 @@
         ],
         "note1": {
           "title": "While a session is open in a terminal",
-          "text": "The client shows which computer the terminal is open on and what it’s doing. A message written here goes to that terminal, as if typed there, except that a leading `!` stays text rather than running a command there; while the terminal is idle you can also compact it from here. While the terminal waits for a choice, has a menu open, or has something typed, it isn’t sent: see to it there. Choose “Continue here” to close that terminal and carry on here; the ccdt there stands by, keeping its computer online, and Enter takes the session back."
+          "text": "Select CLI above the message box to see which computer the terminal is open on and what it’s doing. A message written here goes to that terminal, as if typed there, except that a leading `!` stays text rather than running a command there; while the terminal is idle you can also compact it from here. While the terminal waits for a choice, has a menu open, or has something typed, it isn’t sent: see to it there. In the CLI menu, choose “Continue here” and confirm to close that terminal and carry on here. The other computer stays online with ccdt on standby. Press Enter there to take the session back."
         },
         "tip2": {
           "title": "Write a message locally: Ctrl+]",
@@ -1033,6 +1036,10 @@
             ],
             ["`ccdt wait <session>`", "Wait until the turn ends"],
             [
+              "`ccdt stop <session>`",
+              "Stop this turn; while it waits for the quota to reset, keep it from continuing"
+            ],
+            [
               "`ccdt approve` · `deny`",
               "When Claude needs an approval (exit code 2), the caller answers"
             ]
@@ -1058,8 +1065,9 @@
           "text": "{ \"agents\": { \"ccdt\": { \"argv\": [\"ccdt\", \"acp\"] } } }"
         },
         "list1": [
-          "Sessions go to the project of the folder the editor has open, and show here too.",
+          "Sessions go to the project of the folder the editor has open, and show here too; the editor can also list and resume this computer’s sessions.",
           "MCP servers (stdio, Streamable HTTP or SSE) that the editor provides are available only in the session it starts or loads; while the editor stays connected, the same session opened in another window can use them too. Loading the session again replaces the list. Closing the session or disconnecting the editor removes these servers. Headers and environment variables stay in memory on the computer running ccdt acp. Sessions on the server itself don’t take them and keep using the server’s own MCP configuration.",
+          "Type / for Claude Code’s slash commands and skills.",
           "Approvals become the editor’s permission requests; the model, effort and approval mode are picked in the editor.",
           "Claude’s task list goes to the editor as ACP’s plan; how full the context is and the session’s estimated cost so far as its usage update; and the tokens each turn took with that turn’s answer. Shown where the editor supports them.",
           "Images sent from the editor are saved on this computer for Claude to read through the execution channel, and so are the files the editor attaches to a prompt over 16,000 characters (the whole prompt where that is not enough), like pasted screenshots in the desktop client, also for a loaded session on another computer; images returned by tools go back to the editor too.",
@@ -1082,7 +1090,7 @@
           "**Quota beside the input box**: turn it on in [Appearance](settings:appearance). It shows the 5-hour and the whole account’s weekly use; when the model in use has a weekly limit of its own that is further used (such as Fable on Max), that one is shown instead, named after the model.",
           "**Fast mode doesn’t use the plan’s quota**: on a subscription it is charged straight to extra usage; see [Fast mode](#model-settings#fast).",
           "**The call log**: each request’s model, tokens and equivalent cost; the amounts are estimated at API prices, not a bill. With more than one computer in use, you can filter by computer and see what each accounts for.",
-          "**The quota is empty**: it comes from a run of Claude Code; send a message, or refresh on the account page.",
+          "**The quota is empty**: it comes from a run of Claude Code; send a message, or refresh on the account page. With a setup token it can’t be refreshed and only updates with replies.",
           "**No quota with an API key**: it is billed by usage and no plan quota applies; the quota’s place shows the estimated cost instead. See [paying by usage with an API key](#account#api-key)."
         ],
         "actions1": ["Account and quota"]
@@ -1177,10 +1185,6 @@
         "table3": {
           "head": ["Setting", "In the desktop client"],
           "rows": [
-            [
-              "Carry on after the quota runs out",
-              "The turn ends when the quota runs out; you can [send “continue” when it is back](#unattended#limit)"
-            ],
             ["When a question goes unanswered", "The question card waits for your answer"],
             ["File checkpoints", "Nothing is recorded; the desktop client has no `/rewind`"],
             [
@@ -1271,7 +1275,7 @@
     "unattended": {
       "title": "Letting tasks finish on their own",
       "lead": "Long tasks, night tasks and scheduled tasks suffer most from stopping at one question and waiting. With a few settings working together, a task can go all the way.",
-      "words": "unattended night long task scheduled automatic deny instead of asking question timeout quota runs out continue sleep",
+      "words": "unattended night long task scheduled automatic deny instead of asking question timeout quota runs out continue sleep waiting for quota reset",
       "blocks": {
         "stops": "Where a task stops",
         "table1": {
@@ -1285,7 +1289,10 @@
               "A question from Claude",
               "Say in the task not to ask questions; see [below](#unattended#question)"
             ],
-            ["The quota runs out", "[Send “continue” when it is back](#unattended#limit)"],
+            [
+              "The quota runs out",
+              "[Continues by itself](#unattended#limit) after the reset, if the computer is online then"
+            ],
             [
               "Your computer sleeps or drops off",
               "The computer doesn’t go to sleep on its own while the client is open; a task stops only after 5 minutes offline"
@@ -1309,15 +1316,14 @@
         },
         "p2": "In `ccdt` there is also the CLI setting “When a question goes unanswered”: after a while it carries on by itself with the options chosen.",
         "limit": "The quota runs out",
-        "p3": "In the desktop client, the turn ends when the quota runs out. To have it carry on after the quota resets, tell Claude, and it sets up a [scheduled task](#schedules):",
-        "prompts2": {
-          "items": [
-            {
-              "text": "Once the quota resets, send “carry on with the task” in this session"
-            }
-          ]
-        },
-        "p4": "See when it resets in [Account and quota](settings:account). `ccdt` needs none of this: the CLI setting “Carry on after the quota runs out” is on by default, and the terminal waits for the reset and carries on.",
+        "p3": "When the plan quota runs out, the turn stops, and continues by itself once the quota resets; no scheduled task is needed. The line above the message box says when, and the session list shows “Waiting for quota”. If you’d rather not wait for it, click “Cancel”.",
+        "limitList": [
+          "**The computer has to be online**: the session’s computer must be connected by then, with the client open or `ccdt online` running. A little late will do: it continues up to half an hour after the reset.",
+          "**When it doesn’t continue**: you sent a new message, quit the client or switched accounts, or the reset is more than 24 hours away (as with the weekly quota). You can click “Continue” at any time after that.",
+          "**Queued messages** stay in the queue, and go one at a time once the continued turn is done.",
+          "**In a `ccdt` terminal**, Claude Code itself waits and continues, so the terminal has to stay open; once you close it, nothing continues."
+        ],
+        "p4": "If you don’t want this, turn off “Carry on after the quota runs out” in the [CLI settings](settings:claude); the client and `ccdt` share it. See when the quota resets in [Account and quota](settings:account).",
         "recipe": "A combination that works",
         "steps1": [
           {
@@ -1339,6 +1345,9 @@
             "action": "Notification settings"
           }
         ]
+      },
+      "news": {
+        "limit": "A task the quota stopped continues by itself after the reset"
       }
     },
     "model-settings": {
@@ -1798,7 +1807,7 @@
           {
             "q": "The quota or the model list is empty?",
             "a": [
-              "They come from a run of Claude Code: send a message, or refresh on the account page."
+              "They come from a run of Claude Code: send a message, or refresh on the account page. With a setup token, the quota only updates with replies."
             ]
           },
           {

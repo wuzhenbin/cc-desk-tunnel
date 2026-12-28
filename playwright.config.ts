@@ -22,20 +22,23 @@ const mocked = [
   'session-bar',
   'settings',
   'slash-commands',
+  'subagents',
   'task-controls',
   'terminal-held',
   'terminal-turns',
   'transcript-view',
   'turn-stats',
+  'usage-limit',
 ].map((name) => `**/${name}.spec.ts`);
 // Timing measurements and the OS clipboard need the machine to themselves.
 // A shared teardown project runs last even if one of the other projects fails.
 // Filtered runs use the normal single worker, with no implicit dependencies.
 const isolated =
-  /[\\/](conversation-find|conversation-follow|conversation-tools|transcript-view-long)\.spec\.ts$/;
+  /[\\/](conversation-find|conversation-follow|conversation-tools|file-clipboard|transcript-view-long)\.spec\.ts$/;
 const full = process.env.CCDT_UI_FULL === '1';
 export default defineConfig({
   testDir: './apps/desktop/test',
+  globalSetup: './apps/desktop/test/warm-up.ts',
   fullyParallel: false,
   workers: full ? 3 : 1,
   projects: full

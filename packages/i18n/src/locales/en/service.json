@@ -83,6 +83,7 @@
     "compact": "Context compaction must wait for its turn."
   },
   "session": {
+    "agentUnavailable": "This subagent transcript is unavailable.",
     "manageRunActive": "End the current run before managing the session.",
     "updateFailed": "The Claude Code session could not be updated; the record here is kept. Check the service’s storage and its permissions.",
     "forkRunActive": "End the current run before forking the session.",
@@ -218,7 +219,8 @@
   },
   "status": {
     "readFailed": "Could not read Claude Code’s status",
-    "readTimeout": "Reading Claude Code’s status timed out"
+    "readTimeout": "Reading Claude Code’s status timed out",
+    "quotaNotApplicable": "This sign-in can’t look up the quota; it updates with Claude’s replies"
   },
   "web": {
     "rateLimited": "Too many attempts. Try again later.",

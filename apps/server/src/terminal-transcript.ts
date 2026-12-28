@@ -211,9 +211,15 @@ export class TerminalTranscript {
       messageId: randomUUID(),
       text: unpasted(text),
       scenario: 'chat',
+      ...(text === CONTINUE ? { continued: true } : {}),
     });
   }
 }
+
+// What the "continue" button sends in the user's place. The turn before it was stopped or cut off, and a
+// command that was under way then may or may not have taken effect. A terminal is told the same once the plan quota reset (see usage-limit.ts).
+export const CONTINUE =
+  'Continue from where the last turn stopped. A command that was running when it stopped may or may not have taken effect: check its result before repeating it.';
 
 // What was pasted into a prompt the CLI tells the model between marks of its own, which the terminal does not show:
 // nor does the session. The same ID closes what it opens, so that a mark inside what was pasted ends nothing. The CLI
@@ -394,6 +400,8 @@ export class RecordReader {
   private title = false;
   ended: string | undefined;
   model: string | undefined;
+  // When the plan quota resets, if that is what ended the last turn.
+  limitedUntil: number | undefined;
   // The last entry of the conversation read, unknown until one is.
   private tip: string | undefined;
   // What the boundary before a compaction's summary says of it, by the boundary's ID: the summary may come in a later
@@ -473,6 +481,8 @@ export class RecordReader {
         this.awaiting = false;
         this.ended = raw.uuid;
       } else if (prompt(raw)) this.open = true;
+      if (raw.type === 'assistant') this.limitedUntil = refusedUntil(raw);
+      else if (prompt(raw)) this.limitedUntil = undefined;
       const model = (raw.message as { model?: unknown } | undefined)?.model;
       if (raw.type === 'assistant' && typeof model === 'string' && model !== '<synthetic>')
         this.model = model;
@@ -505,6 +515,12 @@ function printedLocally(raw: Record<string, unknown>) {
     typeof content === 'string' &&
     tag(content, 'local-command-stdout') !== undefined
   );
+}
+
+// When the plan quota resets that an answer of the CLI's own says it refused the request by.
+function refusedUntil(raw: Record<string, unknown>) {
+  const at = (raw.quotaLimits as { resetsAt?: unknown } | null | undefined)?.resetsAt;
+  return raw.error === 'rate_limit' && typeof at === 'number' ? at * 1000 : undefined;
 }
 
 const TAIL_BYTES = 256 * 1024;
@@ -659,12 +675,15 @@ export function statusLineContext(
 // terminal's own, which the service reads as it grows.
 const HOOKED = [
   'SessionStart',
+  'SubagentStart',
+  'SubagentStop',
   'UserPromptSubmit',
   'PermissionRequest',
   'PostToolUse',
   'PostToolUseFailure',
   'Notification',
   'Stop',
+  'StopFailure',
 ];
 // Its status line command also keeps the last of what the CLI hands it at `statusPath`, which carries the quota its
 // replies were answered with (see `statusLineQuota`). A status line of the user's own, from these settings or the user
@@ -756,6 +775,12 @@ function userStatusLine(path: string) {
 }
 
 export type TerminalHook = {
+  agent_id?: unknown;
+  agent_type?: unknown;
+  tool_use_id?: unknown;
+  tool_name?: unknown;
+  tool_input?: { description?: unknown; subagent_type?: unknown };
+  tool_response?: { agentId?: unknown; status?: unknown };
   hook_event_name?: unknown;
   session_id?: unknown;
   transcript_path?: unknown;
@@ -804,6 +829,24 @@ export function focusIn(data: string) {
   return at < 0 ? undefined : data[at + 2] === 'I';
 }
 
+// A background child finishing a Read must not mark a parent at its prompt as working,
+// or dismiss its permission request. A child's own prompt is still answered in this terminal.
+export function childActivity(
+  hook: TerminalHook,
+  waiting: Set<string>,
+): TerminalActivity | undefined {
+  if (typeof hook.agent_id !== 'string') return;
+  const id = hook.agent_id;
+  const activity = terminalActivity(hook);
+  if (activity === 'waiting') {
+    waiting.add(id);
+    return 'waiting';
+  }
+  if ((activity === 'working' || hook.hook_event_name === 'SubagentStop') && waiting.delete(id)) {
+    return waiting.size ? 'waiting' : 'working';
+  }
+}
+
 // What a hook says the CLI is doing: working on a prompt, waiting for the user to allow a tool or answer it, or done
 // with the turn and waiting for the next prompt. A tool that ran, or failed, was allowed, so the CLI is working again.
 // The CLI 2.1.293 runs PermissionRequest as the dialog opens, and no Notification for it. A turn the user interrupts
@@ -825,6 +868,8 @@ export function terminalActivity(hook: TerminalHook): TerminalActivity | undefin
         : undefined;
     case 'SessionStart':
     case 'Stop':
+    // The turn ended on an API error, as when the plan quota is used up; the CLI may go on by itself after the reset.
+    case 'StopFailure':
       return 'idle';
   }
 }

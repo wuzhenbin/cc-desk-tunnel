@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.on('shared:changed', listener);
     return () => ipcRenderer.removeListener('shared:changed', listener);
   },
-  setBusy: (runs) => invoke('busy:set', runs),
+  setBusy: (runs, ending) => invoke('busy:set', runs, ending),
   accounts: () => invoke('accounts:list'),
   openAccount: (id) => invoke('accounts:open', id),
   renameAccount: (id, name) => invoke('accounts:rename', id, name),
@@ -49,12 +49,16 @@ contextBridge.exposeInMainWorld('desktop', {
     read: (target, file, limit) => invoke('panel:read', target, file, limit),
     mkdir: (target, directory) => invoke('panel:mkdir', target, directory),
     rename: (target, from, to) => invoke('panel:rename', target, from, to),
+    renameLocal: (from, to) => invoke('panel:rename-local', from, to),
     remove: (target, files) => invoke('panel:remove', target, files),
     exists: (target, directory, names) => invoke('panel:exists', target, directory, names),
     transfer: (id, request) => invoke('panel:transfer', id, request),
     cancel: (id) => invoke('panel:cancel', id),
     changes: (directory) => invoke('panel:changes', directory),
-    drag: (file) => ipcRenderer.send('panel:drag', file),
+    drag: (files) => ipcRenderer.send('panel:drag', files),
+    toClipboard: (paths, options) => invoke('clipboard:files', paths, options),
+    clipboardMatches: (receipt) => invoke('clipboard:matches', receipt),
+    clipboardFolder: () => invoke('clipboard:folder'),
     onProgress: (callback) => {
       const listener = (_event, id, report) => callback(id, report);
       ipcRenderer.on('panel:progress', listener);

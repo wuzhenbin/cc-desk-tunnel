@@ -71,11 +71,13 @@ import { ProxyClient, RequestInterruptedError } from './client.ts';
 import { Trans } from 'react-i18next';
 import { say, useT } from './i18n.ts';
 import Composer from './Composer.tsx';
+import TerminalControl from './TerminalControl.tsx';
 import SessionBar from './SessionBar.tsx';
 import { deviceName, isHere, thisDevice } from './device.ts';
 import { clientInstallers, updatePolicy } from './client-update-policy.ts';
 import { useClientUpgrade } from './client-upgrade.ts';
 import QueuePanel from './QueuePanel.tsx';
+import UsageLimitNotice from './UsageLimitNotice.tsx';
 import { queueHold } from './queue.ts';
 import { useDrafts } from './drafts.ts';
 import { useDrawerSwipe } from './useDrawerSwipe.ts';
@@ -84,6 +86,7 @@ import type { Place } from './useWebNavigation.ts';
 import SchedulePanel from './SchedulePanel.tsx';
 import { outcomeText, taskMessage, typeIntoTerminal, useSchedules } from './schedules.ts';
 import type { Scenario } from './Composer.tsx';
+import { useAgents, AgentView } from './Agents.tsx';
 import Conversation from './Conversation.tsx';
 import { pendingMessages } from './transcript.ts';
 import { BgTasksSidePanel } from './BgTasksPane.tsx';
@@ -91,7 +94,10 @@ import { countRunningBgServices, sessionRunningBgServices, singleLineCommand } f
 import type { BgServiceTarget, SessionBgEntry } from './bgTasks.ts';
 import FilePanel from './FilePanel.tsx';
 import BrowserPanel from './BrowserPanel.tsx';
-import { browserCalls, browserState, onBrowserState, useBrowser } from './browser.ts';
+import NewTabPage from './NewTabPage.tsx';
+import SideTabs from './SideTabs.tsx';
+import type { SideView } from './SideTabs.tsx';
+import { browserCall, browserCalls, browserState, onBrowserState, useBrowser } from './browser.ts';
 import type { BrowserPick } from './browser.ts';
 import { quote } from './attachments.ts';
 import { filePlaces, nativeLabels, serverFolders, sessionFolder, sftpPath } from './files.ts';
@@ -100,7 +106,7 @@ import type { ConnectionForm } from './LoginPage.tsx';
 import type { SignInReport } from './Launcher.tsx';
 import { exportSession } from './exportSession.ts';
 import ExportDialog from './ExportDialog.tsx';
-import { useShared } from './shared.ts';
+import { endedByLeaving, useShared } from './shared.ts';
 import type { Account } from './shared.ts';
 import { IdentityMark } from './identity.tsx';
 import { useNotifications } from './notifications.ts';
@@ -110,6 +116,7 @@ import { readTold, saveTold, sharedByRemote, toldKey } from './shared-memory.ts'
 import { sidesOf } from './instructionsSync.ts';
 import { isInside, isNewer, pathKey, projectName } from './paths.ts';
 import { getPrefs, setPrefs, setQuietDevice, toggled, usePrefs } from './prefs.ts';
+import { openPanel, setLayout, useLayout } from './layout.ts';
 import { UPDATE_TICK_MS, lookDue } from './update-check.ts';
 import { actions, comboOf, keyFor, show as comboText } from './shortcuts.ts';
 import type { Action } from './shortcuts.ts';
@@ -318,6 +325,7 @@ export function App({
   const [, setTrailAt] = useState(0);
   const accountOpen = place.page === 'settings' && place.section === 'account';
   const prefs = usePrefs();
+  const layout = useLayout();
   const [version, setVersion] = useState('');
   useEffect(() => {
     void window.desktop?.version().then(setVersion);
@@ -355,6 +363,7 @@ export function App({
       void window.desktop?.setIdentity?.(state.identity).catch(() => {});
   }, [state.identity, state.status]);
   const selected = state.sessions.find((session) => session.id === state.selectedId);
+  const agents = useAgents(client, selected, (id) => show(id));
   // What is listed and managed here is what is on this computer. Sessions on the user's other computers are
   // shown apart: they can be read, worked on from here while their computer is connected, and taken over or
   // forked into a directory here.
@@ -417,17 +426,21 @@ export function App({
   const filesAvailable = hasFiles && place.page === 'chat';
   const sidePanelAvailable = place.page === 'chat';
   const [webBgOpen, setWebBgOpen] = useState(false);
-  const [bgViewOpen, setBgViewOpen] = useState(false);
+  // What the side panel shows (SideTabs.tsx): one of the files, the browser, the background services and a new
+  // tab's page; the files stay beneath the others as they were left.
+  const [sideView, setSideView] = useState<SideView>('files');
   const [bgRequest, setBgRequest] = useState<(BgServiceTarget & { at: number }) | null>(null);
   // The built-in browser takes the panel's place while it is looked at (BrowserPanel.tsx, which reads the
   // browser's state itself). Of that state the window around it reads only what it uses: the whole is pushed many
   // times a second while Claude works or a file comes down, and is not a reason to draw the conversation again.
   const web = useBrowser((state) => !!state);
-  const [webViewOpen, setWebViewOpen] = useState(false);
+
   const [webOpening, setWebOpening] = useState<'sites' | null>(null);
   const webOpened = useCallback(() => setWebOpening(null), []);
-  const webShown = hasFiles && web && webViewOpen;
-  const sidePanelOpen = sidePanelAvailable && (hasFiles ? prefs.filePanel.open : webBgOpen);
+  // The browser gone, its view gives way to the files.
+  const shownView: SideView = sideView === 'web' && !web ? 'files' : sideView;
+  const webShown = hasFiles && shownView === 'web';
+  const sidePanelOpen = sidePanelAvailable && (hasFiles ? layout.filePanel.open : webBgOpen);
   const [filesPage, setFilesPage] = useState(false);
   const [filesWidth, setFilesWidth] = useState<number | null>(null);
   const [windowWidth, setWindowWidth] = useState(() => innerWidth);
@@ -442,13 +455,13 @@ export function App({
     280,
     windowWidth - 52 - (sideOpen && !filesOver ? 284 : 0) - (filesOver ? 0 : 380),
   );
-  const filesShownWidth = Math.min(filesWidth ?? prefs.filePanel.width, filesMax);
+  const filesShownWidth = Math.min(filesWidth ?? layout.filePanel.width, filesMax);
   const toggleFiles = () => {
     setFilesPage(false);
     if (hasFiles) {
       // Opened while Claude is at work in the browser, the panel shows that.
-      if (!prefs.filePanel.open && browserState()?.agent.busy) setWebViewOpen(true);
-      setPrefs((current) => ({
+      if (!layout.filePanel.open && browserState()?.agent.busy) setSideView('web');
+      setLayout((current) => ({
         ...current,
         filePanel: { ...current.filePanel, open: !current.filePanel.open },
       }));
@@ -460,11 +473,8 @@ export function App({
     (target?: { deviceId?: string; name: string }) => {
       setFilesPage(false);
       if (hasFiles) {
-        setBgViewOpen(true);
-        setPrefs((current) => ({
-          ...current,
-          filePanel: { ...current.filePanel, open: true },
-        }));
+        setSideView('bg');
+        openPanel();
       } else {
         setWebBgOpen(true);
       }
@@ -481,12 +491,8 @@ export function App({
   const runningBgCount = useMemo(() => countRunningBgServices(state.devices), [state.devices]);
   // The browser brought into view in the side panel, without the keyboard leaving where it is.
   const showWeb = useCallback(() => {
-    setWebViewOpen(true);
-    setPrefs((current) =>
-      current.filePanel.open
-        ? current
-        : { ...current, filePanel: { ...current.filePanel, open: true } },
-    );
+    setSideView('web');
+    openPanel();
   }, []);
   // What Claude asks of the user in the browser (to be let into a site, to take a step) is put before them.
   const webAsks = useBrowser((state) =>
@@ -561,8 +567,8 @@ export function App({
   const showInFiles = (placeId: string, path: string, line?: number, endLine?: number) => {
     setFoundOn(null);
     setFilesPage(false);
-    setBgViewOpen(false);
-    setPrefs((current) => ({ ...current, filePanel: { ...current.filePanel, open: true } }));
+    setSideView('files');
+    openPanel();
     setFilesRequest({
       place: placeId,
       path: pathIn(placeId, path),
@@ -647,7 +653,7 @@ export function App({
       handle.removeEventListener('pointerup', done);
       handle.removeEventListener('pointercancel', done);
       setFilesWidth(null);
-      setPrefs((current) => ({ ...current, filePanel: { ...current.filePanel, width } }));
+      setLayout((current) => ({ ...current, filePanel: { ...current.filePanel, width } }));
     };
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', done);
@@ -657,15 +663,18 @@ export function App({
   // the others what it has running, and says so when another's session works where the shown one does. A
   // session this window lists too is the same service's and no other. Closed, the note stays closed for the
   // shown session until a session it did not name works there too.
-  const running = JSON.stringify(
+  // The program itself is told what quitting it would end, so that it can ask first.
+  const running = JSON.stringify([
     connected
       ? sessions
           .filter((session) => session.activeRun)
           .map((session) => ({ id: session.id, folder: session.projectPath }))
       : [],
-  );
+    endedByLeaving(connected ? sessions : []),
+  ]);
   useEffect(() => {
-    void window.desktop?.setBusy(JSON.parse(running));
+    const [runs, ending] = JSON.parse(running);
+    void window.desktop?.setBusy(runs, ending);
   }, [running]);
   const overlaps = (one: string, other: string) =>
     pathKey(one) === pathKey(other) || isInside(one, [other]) || isInside(other, [one]);
@@ -1130,6 +1139,8 @@ export function App({
     !!quota?.rateLimits,
     refreshing,
   ]);
+  // Another sign-in may well read what this one could not.
+  useEffect(() => setQuotaError(null), [state.account?.authMethod, state.account?.use]);
   // The service's idle compaction setting decides which reminder a session shows.
   useEffect(() => {
     if (nativeMode && connected) void client.request({ type: 'compaction.get' }).catch(() => {});
@@ -1263,6 +1274,7 @@ export function App({
     setTrailAt(trail.current.at);
   }
   function step(by: number) {
+    if (by < 0 && agents.active && place.page === 'chat') return agents.close();
     if (inBrowser) {
       webNavigation.step(by);
       return;
@@ -1280,6 +1292,7 @@ export function App({
     }
   }
   const stepAvailable = (by: number) => {
+    if (by < 0 && agents.active && place.page === 'chat') return true;
     if (inBrowser) return webNavigation.canStep(by);
     const { places } = trail.current;
     for (let at = trail.current.at + by; at >= 0 && at < places.length; at += by)
@@ -1300,13 +1313,8 @@ export function App({
     window.desktop?.browser?.onAsk((what) => {
       if (what !== 'show') return;
       open('chat');
-      setBgViewOpen(false);
-      setWebViewOpen(true);
-      setPrefs((current) =>
-        current.filePanel.open
-          ? current
-          : { ...current, filePanel: { ...current.filePanel, open: true } },
-      );
+      setSideView('web');
+      openPanel();
     }),
   );
   // What an article's button stands for: a setting, or something the window does.
@@ -1318,20 +1326,16 @@ export function App({
     if (target.doing === 'addProject') void addProject();
     else if (target.doing === 'newSession') void newSession();
     else if (target.doing === 'files' || target.doing === 'filesPath') {
-      setBgViewOpen(false);
-      if (target.doing === 'filesPath') {
-        setWebViewOpen(false);
-        setFilesTypeAt(Date.now());
-      }
-      if (!prefs.filePanel.open) toggleFiles();
+      setSideView('files');
+      if (target.doing === 'filesPath') setFilesTypeAt(Date.now());
+      if (!layout.filePanel.open) toggleFiles();
     } else if (target.doing === 'bg') {
       openBgService();
     } else if (target.doing === 'browser' || target.doing === 'browserSites') {
       if (!web) return;
-      setBgViewOpen(false);
-      setWebViewOpen(true);
+      setSideView('web');
       setWebOpening(target.doing === 'browserSites' ? 'sites' : null);
-      if (!prefs.filePanel.open) toggleFiles();
+      if (!layout.filePanel.open) toggleFiles();
     } else if (target.doing === 'syncInstructions' && selectedSync) setSyncing(selectedSync);
     else if (target.doing === 'exportSession' && selected) setExporting(selected);
     else if (target.doing === 'projectMemory' && selected && projectIn(selected))
@@ -1404,9 +1408,10 @@ export function App({
         setCcdtNeeded(opened.status === 'outdated' ? { installed: opened.installed } : {});
     });
   }
-  // `quota`: asked for on the account page, which reads the plan quota anew.
+  // Through any session, whichever computer it is on: the account is the same. `quota`: asked for on the account page,
+  // which reads the plan quota anew.
   async function refreshStatus(
-    sessionId = selected?.id ?? sessions[0]?.id,
+    sessionId = quotaSession?.id,
     quota = false,
     reportError: (error: string | RequestInterruptedError) => void = setError,
   ) {
@@ -1428,11 +1433,11 @@ export function App({
       setRefreshing(false);
     }
   }
-  // `quota`: read the plan quota anew (the refresh button); without it the service answers with what it holds.
+  // `quota`: read the plan quota anew (the refresh button); without it the service answers with what it holds. What
+  // went wrong is told on the account page alone, until the next refresh.
   function refreshQuota(quota = true) {
-    if (!connected || signedOut || apiKeyUsed || !quotaSession || statusPending.current) return;
     setQuotaError(null);
-    void refreshStatus(quotaSession.id, quota, (error) =>
+    void refreshStatus(undefined, quota, (error) =>
       setQuotaError(
         error instanceof RequestInterruptedError
           ? error.describe(client.state.status === 'connected')
@@ -1530,8 +1535,10 @@ export function App({
         open('settings', 'mcp');
         return;
       }
-      if (sessionId) show(sessionId);
-      else if (bgService) open('chat');
+      if (sessionId) {
+        agents.close();
+        show(sessionId);
+      } else if (bgService) open('chat');
       if (bgService) openBgService(bgService);
     }),
   );
@@ -1712,13 +1719,23 @@ export function App({
       setDraft(sessionId, '');
     });
   }
-  // Continue the interrupted turn first, so the queue waits for that turn to finish.
+  // The session is not taken up by itself once the plan quota resets.
+  function cancelContinue() {
+    if (!selected) return;
+    const sessionId = selected.id;
+    void act(async () => {
+      await client.request({ type: 'run.continue.cancel', sessionId });
+    });
+  }
+  // Continue the interrupted turn first, so the queue waits for that turn to finish. Continued before the quota
+  // resets, the service pauses the queue that was to go on after it.
   function resume() {
     if (!selected) return;
     const sessionId = selected.id;
     void act(async () => {
       if (stopped) await client.request({ type: 'run.continue', sessionId });
-      if (queue?.paused) await client.request({ type: 'queue.resume', sessionId });
+      if (queue?.paused || (queue?.items.length && selected.usageLimit?.continues))
+        await client.request({ type: 'queue.resume', sessionId });
     });
   }
   async function compact() {
@@ -2409,6 +2426,10 @@ export function App({
       changeSide(false);
       return;
     }
+    if (event.key === 'Escape' && agents.active && place.page === 'chat') {
+      agents.close();
+      return;
+    }
     if (!prefs.shortcuts.enabled) return;
     if (!connected && state.status !== 'reconnecting') return;
     const combo = comboOf(event);
@@ -2424,6 +2445,7 @@ export function App({
       // As the mode menu, which a run going on keeps closed.
       cycleMode:
         !!selected &&
+        !agents.active &&
         place.page === 'chat' &&
         connected &&
         !busy &&
@@ -2475,9 +2497,22 @@ export function App({
       </main>
     );
 
-  // Not connected yet, the window is not shown: its sign-in window tells how the sign-in goes.
-  if (state.status === 'disconnected' || state.status === 'connecting')
-    return <main className="app-waiting" aria-busy="true" />;
+  // On the first sign-in this page is hidden. After a renderer reload it is already visible.
+  if (state.status === 'disconnected' || state.status === 'connecting') {
+    const failed = state.status === 'disconnected' && !!form.token;
+    return (
+      <main className="empty-state" aria-busy={!failed}>
+        <p role="status">
+          {failed ? (currentError ?? t('connection:connectFailed')) : t('connection:connecting')}
+        </p>
+        {failed && (
+          <button className="button primary" type="button" onClick={() => void login(form)}>
+            {t('connection:reconnect.button')}
+          </button>
+        )}
+      </main>
+    );
+  }
   const menuSession =
     menu?.kind === 'session' ? state.sessions.find((item) => item.id === menu.sessionId) : null;
   const menuProject =
@@ -2490,32 +2525,59 @@ export function App({
     : undefined;
   const moved =
     menu?.kind === 'move' ? state.sessions.find((item) => item.id === menu.sessionId) : null;
-  const queuePanel = selected && queue && queue.items.length > 0 && (
-    <QueuePanel
-      key={selected.id}
-      queue={queue}
-      hold={queueHold(queue, selected)}
-      resume={resume}
-      disabled={!connected || busy || !!history?.loading || (away && !remote)}
-      request={async (command, withdrawn) => {
-        // As a message sent now from the message box is.
-        if (command.type === 'queue.send' && selected.activeRun && !nativeMode) {
-          setError(t('session:queue.noSimulatedNow'));
-          return false;
-        }
-        let accepted = false;
-        await act(async () => {
-          await client.request({ ...command, sessionId: selected.id });
-          if (withdrawn)
-            setDraft(selected.id, (current) =>
-              current ? [current, withdrawn].join('\n\n') : withdrawn,
-            );
-          accepted = true;
-        });
-        return accepted;
-      }}
+  // A session on an unreachable computer has no composer. Keep its terminal controls in the transcript.
+  const terminalInComposer = nativeMode && ownsRun;
+  const terminalControl = terminalRun && (
+    <TerminalControl
+      key={terminalRun.id}
+      run={terminalRun}
+      chip={terminalInComposer}
+      connected={connected}
+      busy={busy}
+      continueHere={continueHere}
     />
   );
+  const limitNotice = selected?.usageLimit && (
+    <UsageLimitNotice
+      limit={selected.usageLimit}
+      disabled={!connected || busy}
+      cancel={cancelContinue}
+    />
+  );
+  const queuePanel =
+    selected && queue && queue.items.length > 0 ? (
+      <QueuePanel
+        key={selected.id}
+        queue={queue}
+        notice={limitNotice}
+        hold={queueHold(queue, selected)}
+        resume={resume}
+        disabled={!connected || busy || !!history?.loading || (away && !remote)}
+        request={async (command, withdrawn) => {
+          // As a message sent now from the message box is.
+          if (command.type === 'queue.send' && selected.activeRun && !nativeMode) {
+            setError(t('session:queue.noSimulatedNow'));
+            return false;
+          }
+          let accepted = false;
+          await act(async () => {
+            await client.request({ ...command, sessionId: selected.id });
+            if (withdrawn)
+              setDraft(selected.id, (current) =>
+                current ? [current, withdrawn].join('\n\n') : withdrawn,
+              );
+            accepted = true;
+          });
+          return accepted;
+        }}
+      />
+    ) : (
+      limitNotice && (
+        <section className="queue-panel" aria-label={t('session:limit.label')}>
+          {limitNotice}
+        </section>
+      )
+    );
   // The service this window is connected to, at the top of the rail (see Rail.tsx), and the connections it lists:
   // another's window is brought forward, or opened with its remembered sign-in.
   const thisConnection = connectionList.find(
@@ -2637,6 +2699,7 @@ export function App({
         connected={connected}
         emptyMessage={signedOut ? t('nav:quota.signedOut') : undefined}
         apiKey={apiKeyUsed}
+        setupToken={state.account?.authMethod === 'oauth_token'}
         onOpen={() => open('settings', 'account')}
       />
     ) : undefined;
@@ -2759,11 +2822,8 @@ export function App({
               disabled={
                 !state.sessions.length || !connected || refreshing || (inBrowser && signedOut)
               }
-              error={inBrowser ? quotaError : currentError}
-              refresh={() => {
-                if (inBrowser) refreshQuota();
-                else void refreshStatus(undefined, true);
-              }}
+              error={quotaError ?? (inBrowser ? null : currentError)}
+              refresh={() => refreshQuota()}
             />
           }
         />
@@ -2806,7 +2866,11 @@ export function App({
             busy={busy}
             refreshing={refreshing}
             notifications={notifications}
-            select={show}
+            agents={agents}
+            select={(id) => {
+              agents.close();
+              show(id);
+            }}
             openSettingsSection={(section) => open('settings', section)}
             openBgService={(target) => {
               if (place.page !== 'chat') open('chat');
@@ -2852,7 +2916,19 @@ export function App({
             }
             footer={quotaFooter}
           />
-          <main className="workspace">
+          <main className={'workspace' + (agents.active ? ' showing-agent' : '')}>
+            {selected && agents.active && (
+              <AgentView
+                key={selected.id + ':' + agents.active.agentId}
+                client={client}
+                cache={agents.cache}
+                agent={agents.active}
+                session={selected}
+                back={agents.close}
+                findRequest={findRequest}
+                clock={clock}
+              />
+            )}
             {currentError && (
               <div className="error-banner" role="alert">
                 <span>{currentError}</span>
@@ -2874,6 +2950,7 @@ export function App({
               </div>
             )}
             <Conversation
+              agents={agents}
               openInFiles={filesAvailable ? (...args) => void openInFiles(...args) : undefined}
               hosts={hosts}
               findRequest={findRequest}
@@ -2947,7 +3024,7 @@ export function App({
                 });
               }}
               stop={stopRun}
-              continueHere={continueHere}
+              terminalControl={!terminalInComposer && terminalControl}
               holdApproval={(runId, approvalId) => {
                 void act(async () => {
                   await client.request({
@@ -3159,6 +3236,7 @@ export function App({
                 queueKey={prefs.shortcuts.enabled ? keyFor(prefs, 'queueSend') : ''}
                 enterQueues={prefs.enterQueues}
                 enqueue={(text) => void send(text, true)}
+                terminalControl={terminalInComposer && terminalControl}
                 queuePanel={queuePanel}
                 pending={pending.length > 0}
                 takeBack={inputDisabled || !ownsRun ? undefined : takeBack}
@@ -3204,13 +3282,18 @@ export function App({
           </main>
           {sidePanelOpen && (
             <aside
-              className={`file-column ${webShown ? 'web-open' : ''}`}
+              className={`file-column ${webShown ? 'web-open' : shownView === 'new' ? 'new-open' : ''}`}
               aria-label={t(
-                webShown
-                  ? 'browser:title'
-                  : !hasFiles || bgViewOpen
-                    ? 'files:bg.title'
-                    : 'session:files.title',
+                !hasFiles
+                  ? 'files:bg.title'
+                  : (
+                      {
+                        files: 'session:files.title',
+                        web: 'browser:title',
+                        bg: 'files:bg.title',
+                        new: 'files:side.newTab',
+                      } as const
+                    )[shownView],
               )}
             >
               {!filesPage && (
@@ -3222,6 +3305,17 @@ export function App({
                   onPointerDown={resizeFiles}
                 />
               )}
+              {hasFiles && (
+                <SideTabs
+                  view={shownView}
+                  show={setSideView}
+                  web={!!web}
+                  bgCount={runningBgCount}
+                  layout={filesPage ? 'page' : filesShownWidth < 620 ? 'narrow' : 'wide'}
+                  setPage={setFilesPage}
+                  close={toggleFiles}
+                />
+              )}
               {hasFiles ? (
                 <FilePanel
                   places={filesPlaces}
@@ -3229,8 +3323,6 @@ export function App({
                   sessionKey={selected?.id ?? ''}
                   info={state.files}
                   layout={filesPage ? 'page' : filesShownWidth < 620 ? 'narrow' : 'wide'}
-                  setPage={setFilesPage}
-                  close={toggleFiles}
                   noticeKey={window.desktop?.boot.connection ?? ''}
                   project={selected && onThis(selected) ? selected.projectPath : null}
                   request={filesRequest}
@@ -3242,12 +3334,9 @@ export function App({
                     sessions: state.sessions,
                     hereId: state.device?.id,
                     connected,
-                    open: bgViewOpen,
-                    setOpen: setBgViewOpen,
-                    runningCount: runningBgCount,
+                    open: shownView === 'bg',
                     request: bgRequest,
                   }}
-                  web={web ? { open: () => setWebViewOpen(true) } : undefined}
                   typeAt={filesTypeAt}
                 />
               ) : (
@@ -3267,21 +3356,33 @@ export function App({
               {webShown && (
                 <BrowserPanel
                   layout={filesPage ? 'page' : filesShownWidth < 620 ? 'narrow' : 'wide'}
-                  setPage={setFilesPage}
-                  close={toggleFiles}
-                  toFiles={() => setWebViewOpen(false)}
-                  bg={{
-                    open: () => {
-                      setWebViewOpen(false);
-                      setBgViewOpen(true);
-                    },
-                    runningCount: runningBgCount,
-                  }}
                   onPick={pickForClaude}
                   opening={webOpening}
                   opened={webOpened}
                   openSettings={() => open('settings', 'browser')}
                   suggest={selected ? (text) => setDraft(selected.id, text) : undefined}
+                />
+              )}
+              {hasFiles && shownView === 'new' && (
+                <NewTabPage
+                  show={setSideView}
+                  web={!!web}
+                  filesDetail={
+                    selected && onThis(selected) && selected.projectPath
+                      ? (selected.projectPath.split(/[\\/]/).filter(Boolean).pop() ?? '')
+                      : (filesPlaces[0]?.label ?? '')
+                  }
+                  bgCount={runningBgCount}
+                  openWeb={(input) => {
+                    void browserCall('open', input);
+                    setSideView('web');
+                  }}
+                  openPath={(path) => showInFiles('local', path)}
+                  openFile={(placeId, path) => {
+                    setSideView('files');
+                    setFilesRequest({ place: placeId, path, at: Date.now() });
+                  }}
+                  placeLabel={(placeId) => filesPlaces.find((entry) => entry.id === placeId)?.label}
                 />
               )}
             </aside>
