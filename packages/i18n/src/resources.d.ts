@@ -988,7 +988,7 @@ export type Resources = {
       attachmentsTooLarge: '附件合计过大，请分次发送';
       localChannel: 'Codex 本机通道异常';
       permissionModes: '仅支持 default 和 bypassPermissions';
-      help: 'codexdt login [隧道登录参数]\ncodexdt [-c | -r <Codex 隧道会话 ID>] [--server <服务名>] [--yolo | --no-yolo] [-p "任务"]\n  默认转发服务端官方 Codex TUI。--native 启动本机 TUI，--line 使用行式终端\n  --codex-version 显示客户端原生模式（--native、-i）选用的项目 Codex CLI 版本\n                  默认全屏模式的服务端 Codex 版本见界面标题\n  -i, --image     附加客户端图片，可重复使用\n  -m, --model     指定原生模式模型\n  -c, --continue  继续此设备当前目录的最近会话\n  -r, --resume    恢复指定会话（隧道 ID 或本项目的 Codex 线程 ID）\n  -p, --print     输出最终回答并退出\n  --yolo, --dangerously-skip-permissions, --dangerously-bypass-approvals-and-sandbox\n                  默认开启。允许命令以客户端用户身份执行，无沙箱，无需审批\n  --no-yolo, --permission-mode default\n                  默认和行式模式逐条确认，--native 使用只读沙箱并按需审批\n  /exit 或 Ctrl+C 退出';
+      help: 'codexdt login [隧道登录参数]\ncodexdt [-c | -r <Codex 隧道会话 ID>] [--server <服务名>] [--yolo | --no-yolo] [-p "任务"]\n  默认转发服务端官方 Codex TUI。--native 启动本机 TUI，--line 使用行式终端\n  --codex-version 显示客户端原生模式（--native、-i）选用的项目 Codex CLI 版本\n                  默认全屏模式的服务端 Codex 版本见界面标题\n  -i, --image     附加客户端图片，可重复使用\n  -m, --model     指定原生模式模型\n  -c, --continue  继续此设备当前目录的最近会话\n  -r, --resume    恢复指定会话（隧道 ID 或本项目的 Codex 线程 ID）\n  -p, --print     输出最终回答并退出\n  --yolo, --dangerously-skip-permissions, --dangerously-bypass-approvals-and-sandbox\n                  默认开启。允许命令以客户端用户身份执行，无沙箱，无需审批\n  --no-yolo, --permission-mode default\n                  默认和行式模式逐条确认，--native 使用只读沙箱并按需审批\ncodexdt acp [--server <服务名>] [--no-yolo]\n  作为 ACP（Agent Client Protocol）agent 运行，供 Zed、JetBrains、acpx 等接入\n  /exit 或 Ctrl+C 退出';
       sessionClosed: '会话已关闭';
       noProjectCodex: '缺少项目 Codex CLI，请更新 codexdt 安装包';
       noNative: '当前服务端不支持原生 Codex 模式';
@@ -1023,6 +1023,26 @@ export type Resources = {
       noProjectCodexLine: '缺少项目 Codex CLI，使用行式模式。';
       toolDenied: '客户端 MCP 工具不可用或未授权';
       allowWrite: '允许客户端写入？\n{{method}} {{path}}';
+      acp: {
+        mode: {
+          default: {
+            name: '逐条询问';
+            detail: '每条命令在这台电脑上运行前先询问';
+          };
+          bypassPermissions: {
+            name: 'YOLO';
+            detail: '命令直接在这台电脑上运行，无沙箱，不询问';
+          };
+        };
+        allow: '允许';
+        always: '本会话全部允许';
+        reject: '拒绝';
+        noSession: '没有这个 Codex 会话：{{id}}';
+        badMode: '未知的模式：{{mode}}';
+        busy: 'Codex 还在处理上一条提示：请等它完成或先取消';
+        unsupportedContent: 'codexdt acp 只接受文字和文件的文字内容，不支持 {{type}}';
+        options: 'codexdt acp 只接受 --server 和审批相关的选项，其余由客户端选择';
+      };
     };
   };
   common: {
@@ -6384,6 +6404,18 @@ export type Messages = {
   'cli:codex.noProjectCodexLine': Record<string, never>;
   'cli:codex.toolDenied': Record<string, never>;
   'cli:codex.allowWrite': { method: Value; path: Value };
+  'cli:codex.acp.mode.default.name': Record<string, never>;
+  'cli:codex.acp.mode.default.detail': Record<string, never>;
+  'cli:codex.acp.mode.bypassPermissions.name': Record<string, never>;
+  'cli:codex.acp.mode.bypassPermissions.detail': Record<string, never>;
+  'cli:codex.acp.allow': Record<string, never>;
+  'cli:codex.acp.always': Record<string, never>;
+  'cli:codex.acp.reject': Record<string, never>;
+  'cli:codex.acp.noSession': { id: Value };
+  'cli:codex.acp.badMode': { mode: Value };
+  'cli:codex.acp.busy': Record<string, never>;
+  'cli:codex.acp.unsupportedContent': { type: Value };
+  'cli:codex.acp.options': Record<string, never>;
   'common:language.title': Record<string, never>;
   'common:language.detail': Record<string, never>;
   'common:language.system': Record<string, never>;

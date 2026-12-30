@@ -530,7 +530,7 @@
     "attachmentsTooLarge": "The attachments are too large together: send them separately",
     "localChannel": "The local Codex channel failed",
     "permissionModes": "Only default and bypassPermissions are supported",
-    "help": "codexdt login [tunnel sign-in options]\ncodexdt [-c | -r <Codex tunnel session ID>] [--server <service>] [--yolo | --no-yolo] [-p \"task\"]\n  By default forwards the server's official Codex TUI. --native starts the TUI on this computer, --line a line terminal\n  --codex-version shows the project Codex CLI version the client-side modes (--native, -i) use\n                  the full-screen mode's server Codex version is in its title\n  -i, --image     attach an image from this computer; may be repeated\n  -m, --model     the model for native mode\n  -c, --continue  continue the latest session of this device's current directory\n  -r, --resume    resume a session (tunnel ID or a Codex thread ID of this project)\n  -p, --print     print the final answer and exit\n  --yolo, --dangerously-skip-permissions, --dangerously-bypass-approvals-and-sandbox\n                  on by default: commands run as the client user, unsandboxed, without approval\n  --no-yolo, --permission-mode default\n                  default and line modes confirm each command; --native uses a read-only sandbox and asks as needed\n  /exit or Ctrl+C to quit",
+    "help": "codexdt login [tunnel sign-in options]\ncodexdt [-c | -r <Codex tunnel session ID>] [--server <service>] [--yolo | --no-yolo] [-p \"task\"]\n  By default forwards the server's official Codex TUI. --native starts the TUI on this computer, --line a line terminal\n  --codex-version shows the project Codex CLI version the client-side modes (--native, -i) use\n                  the full-screen mode's server Codex version is in its title\n  -i, --image     attach an image from this computer; may be repeated\n  -m, --model     the model for native mode\n  -c, --continue  continue the latest session of this device's current directory\n  -r, --resume    resume a session (tunnel ID or a Codex thread ID of this project)\n  -p, --print     print the final answer and exit\n  --yolo, --dangerously-skip-permissions, --dangerously-bypass-approvals-and-sandbox\n                  on by default: commands run as the client user, unsandboxed, without approval\n  --no-yolo, --permission-mode default\n                  default and line modes confirm each command; --native uses a read-only sandbox and asks as needed\ncodexdt acp [--server <service>] [--no-yolo]\n  run as an ACP (Agent Client Protocol) agent for Zed, JetBrains, acpx and others\n  /exit or Ctrl+C to quit",
     "sessionClosed": "The session has closed",
     "noProjectCodex": "The project Codex CLI is missing: update the codexdt package",
     "noNative": "This server doesn’t support native Codex mode",
@@ -564,6 +564,26 @@
     "attachmentTooLarge": "The attachment is too large or not a regular file",
     "noProjectCodexLine": "The project Codex CLI is missing: using line mode.",
     "toolDenied": "The client MCP tool is unavailable or not allowed",
-    "allowWrite": "Allow this write on the client?\n{{method}} {{path}}"
+    "allowWrite": "Allow this write on the client?\n{{method}} {{path}}",
+    "acp": {
+      "mode": {
+        "default": {
+          "name": "Ask",
+          "detail": "Ask before each command runs on this computer"
+        },
+        "bypassPermissions": {
+          "name": "YOLO",
+          "detail": "Run commands on this computer without asking, unsandboxed"
+        }
+      },
+      "allow": "Allow",
+      "always": "Allow all in this session",
+      "reject": "Reject",
+      "noSession": "No such Codex session: {{id}}",
+      "badMode": "Unknown mode: {{mode}}",
+      "busy": "Codex is still on the last prompt: wait for it, or cancel it",
+      "unsupportedContent": "codexdt acp takes text and the text of files only, not {{type}}",
+      "options": "codexdt acp takes only --server and the approval options: the client chooses the rest"
+    }
   }
 }

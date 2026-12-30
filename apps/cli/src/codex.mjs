@@ -11,6 +11,7 @@ import { useLanguage, failureText, t, currentLanguage } from './i18n.mjs';
 import { version } from './runtime.mjs';
 import { permissionMode } from './permissions.mjs';
 import { execute } from './codex-shell.mjs';
+import { serveCodexAcp } from './codex-acp.mjs';
 
 const help = () => t('cli:codex.help');
 const clean = (s) =>
@@ -143,7 +144,7 @@ async function chat(service, v) {
 
 // ccdt's own commands; as a bare first word they are no task for Codex.
 const CCDT_ONLY = new Set(
-  'account acp answer config deny devices forward mcp memory online open sessions status tell upgrade usage wait'.split(
+  'account answer config deny devices forward mcp memory online open sessions status tell upgrade usage wait'.split(
     ' ',
   ),
 );
@@ -157,20 +158,47 @@ const VALUED = new Set([
   '--server',
   '--permission-mode',
 ]);
-// The first word that is not an option or an option's value, unless -p makes every word the task.
-export function firstWord(args) {
+// Where the first word is that is not an option or an option's value, unless -p makes every word the task.
+function firstAt(args) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === '-p' || a === '--print' || a === '--') return;
+    if (a === '-p' || a === '--print' || a === '--') return -1;
     if (VALUED.has(a)) i++;
-    else if (!a.startsWith('-')) return a;
+    else if (!a.startsWith('-')) return i;
   }
+  return -1;
+}
+export const firstWord = (args) => args[firstAt(args)];
+
+// `codexdt acp`: the options that choose the service and whether commands are asked about; the client says the rest.
+async function acp(args) {
+  const rest = args.toSpliced(firstAt(args), 1);
+  const values = parseCodex(rest);
+  if (
+    values.prompt ||
+    values.print !== undefined ||
+    values.continue ||
+    values.resume !== undefined ||
+    values.image ||
+    values.native ||
+    values.line ||
+    values.model
+  )
+    throw Error(t('cli:codex.acp.options'));
+  const config = new Config();
+  useLanguage(config.language);
+  return await serveCodexAcp({
+    connect: () => signIn(config, values, true, false),
+    yolo: values.yolo,
+    version,
+  });
 }
 
 export async function codexMain(args) {
   try {
     const command = firstWord(args);
     if (['login', 'logout', 'server'].includes(command)) return await main(args);
+    if (command === 'acp') return await acp(args);
     if (CCDT_ONLY.has(command)) throw Error(t('cli:codex.ccdtCommand', { command }));
     if (['help', '--help', '-h'].includes(args[0])) {
       console.log(help());
