@@ -14,6 +14,7 @@ export type UsageQuery = {
   to?: string;
   model?: string;
   deviceId?: string;
+  agent?: 'claude' | 'codex';
   beforeId?: number;
   offset?: number;
   limit: number;
@@ -455,7 +456,16 @@ export class UsageLog {
     title: (sessionId: string) => string | null,
     deviceName: (deviceId: string) => string | null = () => null,
   ): Page {
-    const conditions = ['at >= ?', 'at < ?'];
+    // An agent narrows everything below, the breakdowns included.
+    const conditions = [
+      'at >= ?',
+      'at < ?',
+      ...(query.agent === 'codex'
+        ? ["source = 'codex'"]
+        : query.agent === 'claude'
+          ? ["(source IS NULL OR source != 'codex')"]
+          : []),
+    ];
     const range: (string | number)[] = [
       query.from ? Date.parse(query.from) : 0,
       query.to ? Date.parse(query.to) : Number.MAX_SAFE_INTEGER,

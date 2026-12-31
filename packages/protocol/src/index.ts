@@ -1094,6 +1094,8 @@ export const commandSchema = z.discriminatedUnion('type', [
       to: timestamp.optional(),
       model: z.string().min(1).max(200).optional(),
       deviceId: id.optional(),
+      // The requests of one agent's sessions: Codex's are recorded with the source `codex`.
+      agent: agentSchema.optional(),
       beforeId: z.number().int().positive().optional(),
       // Rows to skip from the newest, for a page of a range whose end is fixed.
       offset: z.number().int().min(0).max(10_000_000).optional(),

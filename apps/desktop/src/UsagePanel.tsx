@@ -60,6 +60,8 @@ export default function UsagePanel({
   const [customTo, setCustomTo] = useState(() => localInput(new Date()));
   const [model, setModel] = useState('');
   const [device, setDevice] = useState('');
+  const [agent, setAgent] = useState<'' | 'claude' | 'codex'>('');
+  const agents = useSyncExternalStore(client.subscribe, () => client.getSnapshot().agents);
   const serverDeviceId = useSyncExternalStore(
     client.subscribe,
     () => client.getSnapshot().serverDeviceId,
@@ -110,6 +112,7 @@ export default function UsagePanel({
           to: new Date(range.to).toISOString(),
           ...(model && { model }),
           ...(device && { deviceId: device }),
+          ...(agent && { agent }),
           offset: index * pageSize,
           limit: pageSize,
           bucketMinutes: range.bucketMinutes,
@@ -123,7 +126,7 @@ export default function UsagePanel({
         setLoading(false);
       }
     },
-    [client, range, model, device],
+    [client, range, model, device, agent],
   );
   useEffect(() => {
     void load(0);
@@ -234,6 +237,17 @@ export default function UsagePanel({
               </option>
             ))}
           </select>
+          {(agents.includes('codex') || agent) && (
+            <select
+              aria-label={t('account:usage.agent')}
+              value={agent}
+              onChange={(event) => setAgent(event.target.value as '' | 'claude' | 'codex')}
+            >
+              <option value="">{t('account:usage.allAgents')}</option>
+              <option value="claude">{t('session:agentKind.claude')}</option>
+              <option value="codex">{t('session:agentKind.codex')}</option>
+            </select>
+          )}
           {(computers.length > 1 || device) && (
             <select
               aria-label={t('account:usage.device')}

@@ -327,6 +327,21 @@ test(
       () => f.events(sessionId).find((event) => event.type === 'turn.stats'),
       'the turn figures',
     );
+    // The usage page tells the agents' requests apart.
+    const requests = async (agent?: 'claude' | 'codex') => {
+      const reply = await f.request({ type: 'usage.query', ...(agent && { agent }) });
+      assert.ok(reply.ok, reply.message);
+      const page = f.messages.findLast(
+        (message) => message.type === 'usage.page' && message.requestId === reply.requestId,
+      );
+      assert.ok(page?.type === 'usage.page');
+      return page.rows;
+    };
+    const codexRows = await requests('codex');
+    assert.ok(codexRows.length > 0);
+    assert.ok(codexRows.every((row) => row.source === 'codex'));
+    assert.equal((await requests('claude')).length, 0);
+    assert.equal((await requests()).length, codexRows.length);
     // The next message takes up the same thread in a new process.
     await f.say(sessionId, 'again');
     await f.idle(sessionId);

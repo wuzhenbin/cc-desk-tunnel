@@ -24,6 +24,7 @@ test('a session takes Codex before its first message, and the pages tell of Code
   };
   const configured: Record<string, unknown>[] = [];
   const asked: string[] = [];
+  const queries: Record<string, unknown>[] = [];
   await page.routeWebSocket('ws://127.0.0.1:18931/ws', (route) => {
     const send = (value: unknown) => route.send(JSON.stringify(value));
     route.onMessage((raw) => {
@@ -75,6 +76,29 @@ test('a session takes Codex before its first message, and the pages tell of Code
             primary: { usedPercent: 12, windowMinutes: 300, resetsAt: 1767225600 },
             secondary: { usedPercent: 40, windowMinutes: 10080 },
           },
+        });
+      } else if (message.type === 'usage.query') {
+        queries.push(message);
+        send({
+          type: 'usage.page',
+          requestId: message.requestId,
+          rows: [],
+          hasMore: false,
+          totals: {
+            requests: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheCreationTokens: 0,
+            costUsd: 0,
+            durationMs: 0,
+            ttftMs: null,
+            outputPerSecond: null,
+          },
+          models: [],
+          byModel: [],
+          byDevice: [],
+          series: [],
         });
       } else if (message.type === 'codex.versions.get' || message.type === 'claude.versions.get') {
         send({
@@ -130,6 +154,10 @@ test('a session takes Codex before its first message, and the pages tell of Code
   await expect(page.getByText('5 小时额度')).toBeVisible();
   await expect(page.getByText('7 天额度')).toBeVisible();
   await page.screenshot({ path: resolve('.local/screenshots/codex-agent-account.png') });
+  // The usage records are told apart by agent.
+  await page.getByRole('button', { name: '调用日志', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption('codex');
+  await expect.poll(() => queries.at(-1)?.agent).toBe('codex');
   await sections.getByRole('button', { name: 'CLI 设置', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Codex CLI 版本' })).toBeVisible();
   await expect(page.getByText('PROXY_CODEX_PATH 指定的 Codex CLI')).toBeVisible();

@@ -13,6 +13,8 @@ export type Resources = {
       allModels: '全部模型';
       device: '电脑';
       allDevices: '全部电脑';
+      agent: 'Agent';
+      allAgents: '全部 Agent';
       noDevice: '未归属到电脑';
       from: '开始时间';
       to: '至';
@@ -5659,6 +5661,8 @@ export type Messages = {
   'account:usage.allModels': Record<string, never>;
   'account:usage.device': Record<string, never>;
   'account:usage.allDevices': Record<string, never>;
+  'account:usage.agent': Record<string, never>;
+  'account:usage.allAgents': Record<string, never>;
   'account:usage.noDevice': Record<string, never>;
   'account:usage.from': Record<string, never>;
   'account:usage.to': Record<string, never>;

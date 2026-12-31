@@ -9,6 +9,8 @@
     "allModels": "All models",
     "device": "Computer",
     "allDevices": "All computers",
+    "agent": "Agent",
+    "allAgents": "All agents",
     "noDevice": "No computer",
     "from": "Start time",
     "to": "to",
