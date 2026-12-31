@@ -782,14 +782,15 @@ export type Resources = {
     };
     next: {
       plan: 'Claude 写好了计划，等待批准：\n{{plan}}';
-      approval: 'Claude 请求批准：{{tool}} {{input}}';
+      approval: '{{agent}} 请求批准：{{tool}} {{input}}';
       approvalSafety: 'Claude 请求批准（Claude Code 安全检查）：{{tool}} {{input}}';
+      approvalRemoval: '{{agent}} 请求批准（删除检查）：{{tool}} {{input}}';
       reason: '原因：{{reason}}';
       deadline: '约 {{seconds}} 秒内没人回答就会自动拒绝。';
       approvePlan: '批准：ccdt approve {{id}} [--mode auto|acceptEdits|default]；要它改计划：ccdt deny {{id}} "意见"';
       approveTool: '批准：ccdt approve {{id}}；拒绝：ccdt deny {{id}}';
       afterReplyOrWindow: '回复后 ccdt 接着等到它再停下。也可以在图形客户端里处理。';
-      asking: 'Claude 在提问：';
+      asking: '{{agent}} 在提问：';
       options: '（可选：{{options}}）';
       optionsMulti: '（可选：{{options}}，可多选，用逗号隔开）';
       answer: '回答：ccdt answer {{id}} "第 1 题的答案" ["第 2 题的答案" …]；不答：ccdt deny {{id}}';
@@ -824,9 +825,9 @@ export type Resources = {
       continueCancelled: '已取消自动继续。';
       nothingWaiting: '这个会话现在没有等待批准或回答的请求：ccdt status 看它在做什么。';
       replied: '已回复。ccdt wait {{id}} 等它接着做。';
-      askingNotApproval: 'Claude 在提问，不是请求批准：用 ccdt answer {{id}} "答案"。';
+      askingNotApproval: '{{agent}} 在提问，不是请求批准：用 ccdt answer {{id}} "答案"。';
       badMode: '--mode 只能是 auto、acceptEdits 或 default。';
-      approvalNotAsking: 'Claude 在请求批准，不是提问：用 ccdt approve {{id}} 或 ccdt deny。';
+      approvalNotAsking: '{{agent}} 在请求批准，不是提问：用 ccdt approve {{id}} 或 ccdt deny。';
       answerCount_other: 'Claude 问了 {{count}} 个问题，要按顺序给 {{count}} 个答案：';
       muted: '已设免打扰：各窗口不再提醒，插件不再推送。';
       unmuted: '已取消免打扰。';
@@ -1006,7 +1007,7 @@ export type Resources = {
       attachmentsTooLarge: '附件合计过大，请分次发送';
       localChannel: 'Codex 本机通道异常';
       permissionModes: '仅支持 default 和 bypassPermissions';
-      help: 'codexdt login [隧道登录参数]\ncodexdt [-c | -r <会话 ID>] [--server <服务名>] [--yolo | --no-yolo] [-m <模型>] ["第一条消息"]\ncodexdt -p "任务" [-c | -r <会话 ID>]\n  服务端提供 Codex 会话时，codexdt 建在平台会话上：图形客户端、Web 和手机都能看到并插话，\n  命令经执行通道在本机运行，本机无需安装 Codex。终端里是服务端的官方 Codex TUI\n  不带 -c 新建 Codex 会话；带上文字时作为第一条消息发出\n  -c, --continue  继续当前目录最近的 Codex 会话\n  -r, --resume    打开指定会话（平台会话 ID 的前几位即可；旧版的 Codex 线程 ID 会先导入）\n  -p, --print     派发任务并输出最终回答，同 ccdt -p --agent codex；退出码与 ccdt -p 相同\n  -m, --model     指定模型\n  --yolo, --dangerously-skip-permissions, --dangerously-bypass-approvals-and-sandbox\n                  默认开启。会话以 YOLO（绕过权限）模式运行，删除检查命中时仍会询问\n  --no-yolo, --permission-mode default\n                  逐条询问\n  --legacy        使用旧版 Codex 通道（服务端未提供 Codex 会话时自动使用）\n  旧版通道的模式：--native 启动本机 TUI，--line 使用行式终端，-i/--image 附加客户端图片（可重复）\n  --codex-version 显示客户端原生模式（--native、-i）选用的项目 Codex CLI 版本\ncodexdt acp [--server <服务名>] [--legacy]\n  作为 ACP（Agent Client Protocol）agent 运行，供 Zed、JetBrains、acpx 等接入；\n  服务端提供 Codex 会话时同 ccdt acp --agent codex\n  /exit 或 Ctrl+C 退出（旧版行式终端）';
+      help: 'codexdt login [隧道登录参数]\ncodexdt [-c | -r <会话 ID>] [--server <服务名>] [--yolo | --no-yolo] [-m <模型>] ["第一条消息"]\ncodexdt -p "任务" [-c | -r <会话 ID>]\n  服务端提供 Codex 会话时，codexdt 建在平台会话上：图形客户端、Web 和手机都能看到并插话，\n  命令经执行通道在本机运行，本机无需安装 Codex。终端里是服务端的官方 Codex TUI\n  不带 -c 新建 Codex 会话；带上文字时作为第一条消息发出\n  -c, --continue  继续当前目录最近的 Codex 会话\n  -r, --resume    打开指定会话（平台会话 ID 的前几位即可；旧版的 codex-… ID 或线程 ID 会先导入，ID 同样可只写前几位）\n  -p, --print     派发任务并输出最终回答，同 ccdt -p --agent codex；退出码与 ccdt -p 相同\n  --output-format text|json|stream-json  同 ccdt -p（只用于 -p）\n  -m, --model     指定模型\n  --yolo, --dangerously-skip-permissions, --dangerously-bypass-approvals-and-sandbox\n                  默认开启。会话以 YOLO（绕过权限）模式运行，删除检查命中时仍会询问\n  --no-yolo, --permission-mode default\n                  逐条询问\n  --legacy        使用旧版 Codex 通道（服务端未提供 Codex 会话时自动使用）\n  旧版通道的模式：--native 启动本机 TUI，--line 使用行式终端，-i/--image 附加客户端图片（可重复）\n  --codex-version 显示客户端原生模式（--native、-i）选用的项目 Codex CLI 版本\ncodexdt acp [--server <服务名>] [--legacy]\n  作为 ACP（Agent Client Protocol）agent 运行，供 Zed、JetBrains、acpx 等接入；\n  服务端提供 Codex 会话时同 ccdt acp --agent codex\n  /exit 或 Ctrl+C 退出（旧版行式终端）';
       sessionClosed: '会话已关闭';
       noProjectCodex: '缺少项目 Codex CLI，请更新 codexdt 安装包';
       noNative: '当前服务端不支持原生 Codex 模式';
@@ -6274,14 +6275,15 @@ export type Messages = {
   'cli:mismatch.again': Record<string, never>;
   'cli:mismatch.howTo': { version: Value; service: Value; page: Value };
   'cli:next.plan': { plan: Value };
-  'cli:next.approval': { tool: Value; input: Value };
+  'cli:next.approval': { agent: Value; tool: Value; input: Value };
   'cli:next.approvalSafety': { tool: Value; input: Value };
+  'cli:next.approvalRemoval': { agent: Value; tool: Value; input: Value };
   'cli:next.reason': { reason: Value };
   'cli:next.deadline': { seconds: Value };
   'cli:next.approvePlan': { id: Value };
   'cli:next.approveTool': { id: Value };
   'cli:next.afterReplyOrWindow': Record<string, never>;
-  'cli:next.asking': Record<string, never>;
+  'cli:next.asking': { agent: Value };
   'cli:next.options': { options: Value };
   'cli:next.optionsMulti': { options: Value };
   'cli:next.answer': { id: Value };
@@ -6314,9 +6316,9 @@ export type Messages = {
   'cli:task.continueCancelled': Record<string, never>;
   'cli:task.nothingWaiting': Record<string, never>;
   'cli:task.replied': { id: Value };
-  'cli:task.askingNotApproval': { id: Value };
+  'cli:task.askingNotApproval': { agent: Value; id: Value };
   'cli:task.badMode': Record<string, never>;
-  'cli:task.approvalNotAsking': { id: Value };
+  'cli:task.approvalNotAsking': { agent: Value; id: Value };
   'cli:task.answerCount': { count: number };
   'cli:task.muted': Record<string, never>;
   'cli:task.unmuted': Record<string, never>;

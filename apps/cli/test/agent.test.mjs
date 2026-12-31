@@ -190,6 +190,17 @@ test('a tool approval stops the wait for the caller, whose approval goes on to t
   // What to do next is said in words.
   assert.match(next(stopped), /批准：ccdt approve \S+；拒绝：ccdt deny/);
   assert.match(next(stopped), /回复后 ccdt 接着等/);
+  // Said as the session's agent's.
+  assert.match(next(stopped), /^Claude 请求批准：PowerShell Get-Location/);
+  assert.match(next(stopped, 'codex'), /^Codex 请求批准：PowerShell Get-Location/);
+  assert.match(
+    next({ ...stopped, approval: { ...stopped.approval, safetyCheck: true } }, 'codex'),
+    /^Codex 请求批准（删除检查）/,
+  );
+  assert.match(
+    next({ ...stopped, approval: { ...stopped.approval, safetyCheck: true } }),
+    /^Claude 请求批准（Claude Code 安全检查）/,
+  );
   const seen = f.run();
   assert.equal(await status(seen.context, { json: true }, id), EXIT.needsYou);
   assert.equal(seen.json().state, 'awaiting_approval');

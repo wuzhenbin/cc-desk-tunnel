@@ -928,11 +928,13 @@ test(
     const old = randomUUID();
     const older = randomUUID();
     const gone = randomUUID();
+    const later = randomUUID();
     writeFileSync(
       join(home, 'threads.json'),
       JSON.stringify({
         [old]: { turns: 1, name: 'Fix the build', history: [{ id: 't1', text: 'fix the build' }] },
         [older]: { turns: 1, history: [{ id: 't2', text: 'look around\nmore' }] },
+        [later]: { turns: 1, history: [{ id: 't3', text: 'later' }] },
       }),
     );
     const kept = codexChannelSessions(join(f.directory, 'data'), f.deviceId, f.directory, false);
@@ -965,6 +967,24 @@ test(
     assert.ok(again.ok, again.message);
     assert.equal(f.server.store.get(again.sessionId!).session.codexThread, older);
     assert.equal(f.server.store.list().filter((session) => session.agent === 'codex').length, 2);
+    // By the start of its channel ID, as codexdt -r takes the platform's: one alone, never a choice among several.
+    kept.save('codex-d1e2f3a4-5b6c', later);
+    const started = await f.request({
+      type: 'codex.import',
+      projectPath: f.directory,
+      windows: false,
+      thread: 'CODEX-D1E2F3A4',
+    });
+    assert.ok(started.ok, started.message);
+    assert.equal(f.server.store.get(started.sessionId!).session.codexThread, later);
+    const several = await f.request({
+      type: 'codex.import',
+      projectPath: f.directory,
+      windows: false,
+      thread: 'codex-',
+    });
+    assert.equal(several.ok, false);
+    assert.equal(f.server.store.list().filter((session) => session.agent === 'codex').length, 3);
     // A thread ID the channel did not keep here is no one's to claim.
     const claimed = await f.request({
       type: 'codex.import',

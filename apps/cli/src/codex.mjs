@@ -31,6 +31,7 @@ export function parseCodex(args) {
       continue: { type: 'boolean', short: 'c' },
       resume: { type: 'string', short: 'r' },
       print: { type: 'boolean', short: 'p' },
+      'output-format': { type: 'string' },
       server: { type: 'string' },
       select: { type: 'boolean', short: 's' },
       yolo: { type: 'boolean' },
@@ -68,6 +69,7 @@ export function sessionArgs(values) {
       '-p',
       ...(values.continue ? ['-c'] : []),
       ...(values.resume ? ['-r', values.resume] : []),
+      ...(values['output-format'] ? ['--output-format', values['output-format']] : []),
       ...base,
       values.print,
     ];

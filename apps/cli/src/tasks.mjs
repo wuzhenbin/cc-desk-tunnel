@@ -31,23 +31,36 @@ const clip = (text, length = 200) => {
 const secondsLeft = (deadline) =>
   Math.min(120, Math.max(0, Math.ceil((Date.parse(deadline) - Date.now()) / 1000)));
 
-// What to do next, said to whoever reads the error output: the words a program needs to carry on.
-export function next(result) {
+// The agent a session's requests are said to come from.
+const agentName = (agent) => (agent === 'codex' ? 'Codex' : 'Claude');
+
+// What to do next, said to whoever reads the error output: the words a program needs to carry on. `agent` is the
+// session's (`claude` by default); a Codex session's safety check is the service's removal check.
+export function next(result, agent) {
   const id = short(result.session_id);
   const approval = result.approval;
+  const who = agentName(agent);
   switch (result.state) {
     case 'awaiting_approval':
       return [
         approval.kind === 'plan'
           ? t('cli:next.plan', { plan: approval.plan })
-          : t(approval.safetyCheck ? 'cli:next.approvalSafety' : 'cli:next.approval', {
-              tool: approval.tool,
-              input: clip(
-                typeof approval.input === 'string'
-                  ? approval.input
-                  : JSON.stringify(approval.input),
-              ),
-            }),
+          : t(
+              approval.safetyCheck
+                ? agent === 'codex'
+                  ? 'cli:next.approvalRemoval'
+                  : 'cli:next.approvalSafety'
+                : 'cli:next.approval',
+              {
+                agent: who,
+                tool: approval.tool,
+                input: clip(
+                  typeof approval.input === 'string'
+                    ? approval.input
+                    : JSON.stringify(approval.input),
+                ),
+              },
+            ),
         approval.reason && t('cli:next.reason', { reason: approval.reason }),
         approval.deadline && t('cli:next.deadline', { seconds: secondsLeft(approval.deadline) }),
         approval.kind === 'plan'
@@ -59,7 +72,7 @@ export function next(result) {
         .join('\n');
     case 'awaiting_answer':
       return [
-        t('cli:next.asking'),
+        t('cli:next.asking', { agent: who }),
         ...approval.questions.map(
           (item, index) =>
             `${index + 1}. ${item.question}${
@@ -107,11 +120,11 @@ export function next(result) {
 }
 
 // Prints a result as asked: the reply alone (text), or one JSON object.
-function print(context, result, format) {
+function print(context, result, format, agent) {
   if (format === 'json') context.out(JSON.stringify(result));
   else {
     if (result.result) context.out(result.result);
-    const words = next(result);
+    const words = next(result, agent);
     if (words) context.err(words);
   }
   return exitOf(result.state);
@@ -176,11 +189,11 @@ async function await_(
       };
       if (format === 'stream-json') {
         context.out(JSON.stringify({ type: 'result', ...result }));
-        const words = next(result);
+        const words = next(result, session.agent);
         if (words) context.err(words);
         return exitOf(result.state);
       }
-      return print(context, result, format);
+      return print(context, result, format, session.agent);
     } catch (error) {
       if (error.exit !== EXIT.connection || !service.ended) throw error;
       context.err(t('cli:task.reconnecting'));
@@ -406,7 +419,7 @@ export async function status(context, values, ref) {
         .filter(Boolean)
         .join('\n'),
     );
-    if (stop?.approval) context.err(next(followed.result(stop)));
+    if (stop?.approval) context.err(next(followed.result(stop), current.agent));
   }
   return stop ? exitOf(stop.state) : EXIT.done;
 }
@@ -570,7 +583,9 @@ export async function approve(context, values, ref) {
   const { service, session, approval } = await waitingOn(context, ref, values.bg);
   if (approval.kind === 'question') {
     await context.release(service);
-    throw said(t('cli:task.askingNotApproval', { id: short(session.id) }));
+    throw said(
+      t('cli:task.askingNotApproval', { agent: agentName(session.agent), id: short(session.id) }),
+    );
   }
   if (values.mode && !['auto', 'acceptEdits', 'default'].includes(values.mode))
     throw said(t('cli:task.badMode'));
@@ -595,7 +610,9 @@ export async function answer(context, values, ref, answers) {
   const { service, session, approval } = await waitingOn(context, ref, values.bg);
   if (approval.kind !== 'question') {
     await context.release(service);
-    throw said(t('cli:task.approvalNotAsking', { id: short(session.id) }));
+    throw said(
+      t('cli:task.approvalNotAsking', { agent: agentName(session.agent), id: short(session.id) }),
+    );
   }
   if (answers.length !== approval.questions.length) {
     await context.release(service);

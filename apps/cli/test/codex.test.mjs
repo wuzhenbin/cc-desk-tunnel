@@ -581,6 +581,16 @@ test('codexdt works on the service’s Codex sessions where it has them, as the 
   for (const old of [['--line'], ['--native'], ['--legacy'], ['-i', 'a.png']])
     assert.equal(throughSessions(parse(old), withCodex), false, old.join(' '));
   assert.deepEqual(sessionArgs(parse([])), ['new', '--agent', 'codex', '--yolo']);
+  // -p takes ccdt -p's output formats.
+  assert.deepEqual(sessionArgs(parse(['-p', '--output-format', 'json', 'go'])), [
+    '-p',
+    '--output-format',
+    'json',
+    '--agent',
+    'codex',
+    '--yolo',
+    'go',
+  ]);
   assert.deepEqual(sessionArgs(parse(['-c', '--no-yolo'])), [
     '--agent',
     'codex',

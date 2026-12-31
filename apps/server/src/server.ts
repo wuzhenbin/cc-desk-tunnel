@@ -1955,9 +1955,12 @@ export function createProxyServer(options: ServerOptions) {
       command.projectPath,
       command.windows,
     ).list();
-    const wanted = command.thread
-      ? kept.filter((entry) => entry.thread === command.thread || entry.id === command.thread)
-      : kept;
+    // A session of the channel is named by its whole ID or thread, or by the start of its ID (`codex-1a2b3c4d`) as
+    // the platform's sessions are, where that start names one alone.
+    const ref = command.thread?.trim().toLowerCase();
+    const exact = ref ? kept.filter((entry) => entry.thread === ref || entry.id === ref) : kept;
+    const started = ref && !exact.length ? kept.filter((entry) => entry.id.startsWith(ref)) : [];
+    const wanted = exact.length || !ref ? exact : started.length === 1 ? started : [];
     const threads = wanted.map((entry) => entry.thread).filter(Boolean);
     if (!threads.length) throw new DomainError('not_found', phrase('service:codexRun.importNone'));
     const fresh = threads.filter((thread) => !store.withCodexThread(thread));
