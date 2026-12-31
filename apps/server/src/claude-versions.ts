@@ -16,12 +16,31 @@ import type { ClaudeUses, ClaudeVersions as VersionsState } from '@cc-desk-tunne
 import { DomainError, wordsOf } from './errors.ts';
 
 const run = promisify(execFile);
-const PACKAGE = '@anthropic-ai/claude-code';
 const versionPattern = /^\d+\.\d+\.\d+$/;
-const usesFile = (dataDir: string) => join(dataDir, 'claude-versions.json');
 type Progress = Pick<VersionsState, 'state' | 'target' | 'detail'>;
+// The CLIs whose versions are kept this way: the npm package each is published as, the program it installs, and the
+// words that name it.
+export type VersionedCli = 'claude' | 'codex';
+const CLIS = {
+  claude: { package: '@anthropic-ai/claude-code', program: 'claude', uses: 'claude-versions.json' },
+  codex: { package: '@openai/codex', program: 'codex', uses: 'codex-versions.json' },
+} as const;
+type Saying =
+  | 'busy'
+  | 'noCustom'
+  | 'checkFailed'
+  | 'unknownLatest'
+  | 'installFailed'
+  | 'wrongVersion'
+  | 'unavailable';
+const words = (cli: VersionedCli, key: Saying, values?: Record<string, unknown>) =>
+  cli === 'codex'
+    ? phrase(`service:codexVersions.${key}`, values as never)
+    : phrase(`service:claudeVersions.${key}`, values as never);
 
 export type ClaudeVersionsOptions = {
+  // Which CLI: Claude Code unless it says Codex.
+  cli?: VersionedCli;
   // Where the custom version is installed: the directory of the programs the service upgrades to, which Claude Code
   // may read and run but not change. Without it there is only the bundled version.
   root?: string;
@@ -53,9 +72,11 @@ export class ClaudeVersions {
   private busy = false;
   private bundledVersion: Promise<string | undefined> | undefined;
   private readonly options: ClaudeVersionsOptions;
+  private readonly cli: VersionedCli;
   constructor(options: ClaudeVersionsOptions) {
     this.options = options;
-    this.uses = readUses(options.dataDir);
+    this.cli = options.cli ?? 'claude';
+    this.uses = readUses(this.usesFile());
     const root = options.root;
     if (!root) return;
     let version = '';
@@ -108,7 +129,7 @@ export class ClaudeVersions {
     } catch (error) {
       this.set({
         state: 'failed',
-        detail: phrase('service:claudeVersions.checkFailed', { reason: reasonOf(error) }),
+        detail: words(this.cli, 'checkFailed', { reason: reasonOf(error) }),
       });
     } finally {
       this.busy = false;
@@ -118,8 +139,7 @@ export class ClaudeVersions {
   // progress and the outcome are published. The promise is for tests.
   install(wanted: string) {
     const root = this.root();
-    if (this.busy)
-      throw new DomainError('claude_versions_busy', phrase('service:claudeVersions.busy'));
+    if (this.busy) throw new DomainError('claude_versions_busy', words(this.cli, 'busy'));
     this.busy = true;
     this.set({ state: 'installing', ...(wanted !== 'latest' && { target: wanted }) });
     const cache = join(root, '.npm-cache');
@@ -150,13 +170,13 @@ export class ClaudeVersions {
             '--no-fund',
             '--no-update-notifier',
             '--loglevel=error',
-            `${PACKAGE}@${version}`,
+            `${CLIS[this.cli].package}@${version}`,
           ]);
           const found = await this.versionOf(this.binary(version));
           if (found !== version)
             throw new DomainError(
               'claude_install_failed',
-              phrase('service:claudeVersions.wrongVersion', { version, found: found || '?' }),
+              words(this.cli, 'wrongVersion', { version, found: found || '?' }),
             );
         }
         if (version !== this.custom) {
@@ -171,10 +191,7 @@ export class ClaudeVersions {
         if (placed) await rm(placed, { recursive: true, force: true }).catch(() => undefined);
         this.set({
           state: 'failed',
-          detail: phrase('service:claudeVersions.installFailed', {
-            version,
-            reason: reasonOf(error),
-          }),
+          detail: words(this.cli, 'installFailed', { version, reason: reasonOf(error) }),
         });
       } finally {
         await rm(cache, { recursive: true, force: true }).catch(() => undefined);
@@ -185,8 +202,7 @@ export class ClaudeVersions {
   // Removes the custom version; what chose it starts the bundled one again.
   async remove() {
     const root = this.root();
-    if (this.busy)
-      throw new DomainError('claude_versions_busy', phrase('service:claudeVersions.busy'));
+    if (this.busy) throw new DomainError('claude_versions_busy', words(this.cli, 'busy'));
     const version = this.custom;
     if (!version) return;
     this.busy = true;
@@ -201,21 +217,17 @@ export class ClaudeVersions {
   }
   use(change: Partial<ClaudeUses>) {
     if (!this.custom && Object.values(change).includes('custom'))
-      throw new DomainError('claude_custom_missing', phrase('service:claudeVersions.noCustom'));
+      throw new DomainError('claude_custom_missing', words(this.cli, 'noCustom'));
     this.save({ ...this.uses, ...change });
     this.publish();
   }
   private root() {
     const root = this.options.root;
-    if (!root)
-      throw new DomainError(
-        'claude_versions_unavailable',
-        phrase('service:claudeVersions.unavailable'),
-      );
+    if (!root) throw new DomainError('claude_versions_unavailable', words(this.cli, 'unavailable'));
     return root;
   }
   private binary(version: string) {
-    return join(this.options.root!, version, 'bin', 'claude');
+    return join(this.options.root!, version, 'bin', CLIS[this.cli].program);
   }
   private launcher(version: string) {
     const path = this.binary(version);
@@ -223,9 +235,12 @@ export class ClaudeVersions {
   }
   private save(uses: ClaudeUses) {
     this.uses = uses;
-    const file = usesFile(this.options.dataDir);
+    const file = this.usesFile();
     writeFileSync(`${file}.new`, JSON.stringify(uses, null, 2) + '\n', { mode: 0o600 });
     renameSync(`${file}.new`, file);
+  }
+  private usesFile() {
+    return join(this.options.dataDir, CLIS[this.cli].uses);
   }
   private set(progress: Progress) {
     this.progress = progress;
@@ -238,14 +253,14 @@ export class ClaudeVersions {
     const { stdout } = await this.npm([
       'view',
       '--no-update-notifier',
-      `${PACKAGE}@latest`,
+      `${CLIS[this.cli].package}@latest`,
       'version',
     ]);
     const version = stdout.trim();
     if (!versionPattern.test(version))
       throw new DomainError(
         'claude_check_failed',
-        phrase('service:claudeVersions.unknownLatest', { found: version.slice(0, 40) }),
+        words(this.cli, 'unknownLatest', { found: version.slice(0, 40) }),
       );
     return version;
   }
@@ -253,13 +268,15 @@ export class ClaudeVersions {
     const [command = 'npm', ...before] = this.options.npm ?? ['npm'];
     return run(command, [...before, ...args], { timeout: 900_000, maxBuffer: 16 << 20 });
   }
-  // "2.1.321 (Claude Code)" names 2.1.321.
+  // "2.1.321 (Claude Code)" names 2.1.321, "codex-cli 0.179.0" 0.179.0.
   private async versionOf(program: string) {
     const said = this.options.versionOf
       ? await this.options.versionOf(program)
       : (await run(program, ['--version'], { timeout: 30_000 })).stdout;
-    const version = said.trim().split(/\s+/)[0] ?? '';
-    return versionPattern.test(version) ? version : undefined;
+    return said
+      .trim()
+      .split(/\s+/)
+      .find((word) => versionPattern.test(word));
   }
 }
 
@@ -271,9 +288,9 @@ function names(directory: string) {
   }
 }
 
-function readUses(dataDir: string): ClaudeUses {
+function readUses(file: string): ClaudeUses {
   try {
-    const saved = JSON.parse(readFileSync(usesFile(dataDir), 'utf8')) as Partial<ClaudeUses>;
+    const saved = JSON.parse(readFileSync(file, 'utf8')) as Partial<ClaudeUses>;
     return {
       chat: saved.chat === 'custom' ? 'custom' : 'bundled',
       terminal: saved.terminal === 'custom' ? 'custom' : 'bundled',

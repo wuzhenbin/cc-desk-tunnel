@@ -336,5 +336,28 @@
   },
   "terminalStatus": {
     "clientDirectory": "Client directory  {{path}}"
+  },
+  "codexRun": {
+    "unavailable": "This service has no Codex: set PROXY_CODEX_PATH on the server to offer Codex sessions.",
+    "agentFixed": "The agent of a session is fixed once its first message is sent: start a new session for another agent.",
+    "cannotStart": "The server can’t start Codex ({{detail}}): install the Codex CLI and check PROXY_CODEX_PATH.",
+    "login": "Codex on the server isn’t signed in: run codex login there and try again.",
+    "threadMissing": "Codex’s record of this session is missing ({{detail}}); nothing went on and no new thread was started.",
+    "threadFailed": "Codex couldn’t start a thread for this session: {{detail}}",
+    "exited": "Codex on the server stopped unexpectedly: {{detail}}",
+    "elicitation": "An MCP server asked Codex for a form, which this service can’t show yet: it was declined.",
+    "accountFailed": "Couldn't read the Codex account: {{detail}}",
+    "importNoDevice": "Only a computer connected to the service can import its Codex sessions.",
+    "importNone": "The Codex channel kept no session of this folder to import."
+  },
+  "codexVersions": {
+    "unavailable": "This installation runs only the Codex CLI that PROXY_CODEX_PATH names.",
+    "busy": "The Codex CLI is being installed or looked up. Try again when that is done.",
+    "noCustom": "No custom version of the Codex CLI is installed.",
+    "checkFailed": "Couldn't look up the newest Codex CLI: {{reason}}",
+    "unknownLatest": "npm named no version as the newest: {{found}}",
+    "installFailed": "Codex CLI {{version}} wasn't installed: {{reason}}",
+    "wrongVersion": "The installed program says it is {{found}}, not {{version}}.",
+    "disabled": "This service has no Codex: set PROXY_CODEX_PATH to offer it."
   }
 }

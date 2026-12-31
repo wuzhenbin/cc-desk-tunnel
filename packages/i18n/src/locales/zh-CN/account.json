@@ -221,5 +221,21 @@
     "label": "生成的 setup token",
     "copy": "复制 token",
     "close": "关闭"
+  },
+  "codex": {
+    "title": "Codex 账号",
+    "refresh": "重新读取 Codex 账号",
+    "reading": "正在读取 Codex 账号…",
+    "state": "登录账号",
+    "signedIn": "已登录",
+    "signedOut": "未登录",
+    "signInHint": "以运行服务的用户执行 codex login",
+    "plan": "套餐",
+    "version": "服务端的 Codex CLI",
+    "window": "额度",
+    "minutes_other": "{{count}} 分钟额度",
+    "hours_other": "{{count}} 小时额度",
+    "days_other": "{{count}} 天额度",
+    "reached": "Codex 额度已用完，Codex 会话要等额度重置。"
   }
 }

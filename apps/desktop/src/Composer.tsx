@@ -16,9 +16,10 @@ import {
   SquareSlash,
   SquareTerminal,
 } from 'lucide-react';
-import { isWindowsPath } from '@cc-desk-tunnel/protocol';
+import { agentOf, codexModes, isWindowsPath } from '@cc-desk-tunnel/protocol';
 import type { SessionBgEntry } from './bgTasks.ts';
 import type {
+  Agent,
   Task,
   AccountQuota,
   Effort,
@@ -35,6 +36,7 @@ import TaskChecklist from './TaskChecklist.tsx';
 import MessageInput, { messageLimit } from './MessageInput.tsx';
 import type { MessageInputHandle } from './MessageInput.tsx';
 import PermissionMenu from './PermissionMenu.tsx';
+import AgentPicker from './AgentPicker.tsx';
 import { comboOf, show } from './shortcuts.ts';
 import { IconButton } from './ui.tsx';
 import type { MenuPosition } from './ui.tsx';
@@ -108,6 +110,8 @@ export default function Composer({
   compact,
   refresh,
   configure,
+  agents,
+  agentChangeable,
   stop,
   syncInstructions,
   here,
@@ -167,7 +171,11 @@ export default function Composer({
     model?: string | null;
     effort?: Effort | null;
     permissionMode?: PermissionMode;
+    agent?: Agent;
   }) => Promise<void>;
+  // The agents a session may have, and whether this one may still take another: none of its messages went yet.
+  agents: Agent[];
+  agentChangeable: boolean;
   stop: () => void;
   // Opens the sync of the project's instructions and skills with the service, where it can be done.
   syncInstructions?: () => void;
@@ -560,11 +568,21 @@ export default function Composer({
               </select>
             </label>
           ) : (
-            <PermissionMenu
-              mode={session.permissionMode}
-              disabled={controlsDisabled}
-              change={(permissionMode) => void configure({ permissionMode })}
-            />
+            <>
+              <AgentPicker
+                agent={agentOf(session)}
+                agents={agents}
+                changeable={agentChangeable}
+                disabled={controlsDisabled}
+                change={(agent) => void configure({ agent })}
+              />
+              <PermissionMenu
+                mode={session.permissionMode}
+                disabled={controlsDisabled}
+                change={(permissionMode) => void configure({ permissionMode })}
+                only={agentOf(session) === 'codex' ? codexModes : undefined}
+              />
+            </>
           )}
           <span className="toolbar-space" />
           {native && (

@@ -6,5 +6,8 @@ export const modeName = (t: T, mode: PermissionMode) => t(`session:mode.${mode}.
 export const modeDetail = (t: T, mode: PermissionMode) => t(`session:mode.${mode}.detail`);
 // The modes the shortcut goes through in turn. Asking about nothing is chosen only from the menu, after a warning.
 const cycled: PermissionMode[] = ['auto', 'default', 'acceptEdits', 'plan'];
-export const nextMode = (mode: PermissionMode) =>
-  cycled[(cycled.indexOf(mode) + 1) % cycled.length];
+// A Codex session goes through the modes Codex has (`codexModes`).
+export const nextMode = (mode: PermissionMode, only?: readonly PermissionMode[]) => {
+  const modes = only ? cycled.filter((item) => only.includes(item)) : cycled;
+  return modes[(modes.indexOf(mode) + 1) % modes.length]!;
+};

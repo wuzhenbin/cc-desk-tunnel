@@ -30,8 +30,8 @@ import { mcpCommand } from './mcp.mjs';
 import { memoryCommand, sessionMemoryLine } from './memory.mjs';
 import { devicesCommand } from './devices.mjs';
 import { FIRST_UPGRADABLE, download, install } from './upgrade.mjs';
-import { EXIT, said, sameDirectory } from './agent.mjs';
-import { configureSession, permissionMode } from './permissions.mjs';
+import { EXIT, importedCodex, said, sameDirectory } from './agent.mjs';
+import { agentOption, configureSession, permissionMode } from './permissions.mjs';
 import { serveAcp } from './acp.mjs';
 import { failureText, t, useLanguage, wordsOf } from './i18n.mjs';
 import {
@@ -726,6 +726,33 @@ async function show(config, values, service, session, fresh) {
     if (memory) say(dim(memory));
   };
   introduce(fresh);
+  // A first message to go as soon as the terminal is there (`--message`, which codexdt gives a task typed after it):
+  // into the terminal through the service, once it takes messages.
+  if (values.message) {
+    const first = values.message;
+    delete values.message;
+    const opened = (message) => {
+      if (message.type !== 'terminal.opened' || message.sessionId !== session.id) return;
+      service.off('message', opened);
+      void (async () => {
+        for (let tries = 0; tries < 60; tries++) {
+          try {
+            await service.request({
+              type: 'terminal.send',
+              sessionId: session.id,
+              terminalId: message.terminalId,
+              text: first,
+            });
+            return;
+          } catch (error) {
+            if (!['terminal_unready', 'terminal_waiting'].includes(error.code)) return;
+            await new Promise((resolve) => setTimeout(resolve, 500));
+          }
+        }
+      })();
+    };
+    service.on('message', opened);
+  }
   if (newer(service.update)) say(notice(newer(service.update)));
   // A terminal of ccdt is taken over; a run from the desktop client has to finish first.
   if (busy(service, session)) {
@@ -883,7 +910,10 @@ function busy(service, session) {
 // null when there is none to choose.
 async function pickSession(service, values, options) {
   const here = process.cwd();
-  const all = [...service.sessions.values()];
+  const agent = values.agent && (agentOption(values) ?? 'claude');
+  const all = [...service.sessions.values()].filter(
+    (session) => !agent || (session.agent ?? 'claude') === agent,
+  );
   const sessions = newest(
     values.all ? all : all.filter((session) => sameDirectory(session.projectPath, here)),
   );
@@ -964,6 +994,8 @@ function agentContext(config, values) {
   return {
     here,
     version,
+    // The agent new sessions are made with (--agent); Claude Code unless it says Codex.
+    agent: agentOption(values),
     pastedDir: join(config.paths.cli, 'pasted'),
     out: (text) => process.stdout.write(`${text}\n`),
     err: say,
@@ -1133,6 +1165,9 @@ export async function main(argv) {
         'dangerously-skip-permissions': { type: 'boolean' },
         model: { type: 'string' },
         effort: { type: 'string' },
+        agent: { type: 'string' },
+        // A first message for the terminal (see `show`).
+        message: { type: 'string' },
         title: { type: 'string' },
         timeout: { type: 'string' },
         last: { type: 'string' },
@@ -1162,6 +1197,7 @@ export async function main(argv) {
   const { values, positionals } = parsed;
   try {
     permissionMode(values);
+    agentOption(values);
   } catch (error) {
     say(error.message);
     return 2;
@@ -1360,7 +1396,13 @@ export async function main(argv) {
     );
     const here = process.cwd();
     const all = [...service.sessions.values()];
-    const mine = all.filter((session) => sameDirectory(session.projectPath, here));
+    // With --agent, the sessions of that agent alone: `ccdt --agent codex` continues the latest Codex session here.
+    const agent = values.agent && (agentOption(values) ?? 'claude');
+    const mine = all.filter(
+      (session) =>
+        sameDirectory(session.projectPath, here) &&
+        (!agent || (session.agent ?? 'claude') === agent),
+    );
     if (command === 'sessions' && values.json) {
       process.stdout.write(
         `${JSON.stringify(
@@ -1413,9 +1455,15 @@ export async function main(argv) {
     }
     let session;
     let fresh = false;
+    // A Codex session not yet the service's is one the Codex channel of old kept here: it is taken in first.
+    const imported = (thread) =>
+      agentOption(values) === 'codex' ? importedCodex(service, here, thread) : undefined;
     if (command === 'open') {
       const prefix = rest[0]?.toLowerCase();
       const found = prefix ? all.filter((other) => other.id.startsWith(prefix)) : [];
+      // Not a session's ID: a thread of the Codex channel of old, made a session of the service's.
+      const old = found.length || !rest[0] ? undefined : await imported(rest[0]);
+      if (old) found.push(old);
       if (found.length !== 1) {
         await service.close();
         return (say(found.length ? t('cli:sessions.ambiguous') : t('cli:sessions.unknown')), 1);
@@ -1428,13 +1476,16 @@ export async function main(argv) {
         return session === null ? 1 : 0;
       }
     } else if (command !== 'new' && mine.length) session = newest(mine)[0];
-    else {
+    else if (command !== 'new' && (session = await imported())) {
+      // The latest of what the Codex channel of old kept here, continued as codexdt -c did.
+    } else {
       const response = await service.request({
         type: 'session.create',
         title: (rest.join(' ') || basename(here) || here).slice(0, 120),
         // Not named by the user: the folder's name stands in until Claude Code gives the session a title.
         ...(!rest.length && { autoTitle: true }),
         projectPath: here,
+        ...(agentOption(values) && { agent: agentOption(values) }),
       });
       session = service.sessions.get(response.sessionId) ?? {
         id: response.sessionId,

@@ -29,17 +29,22 @@ export default function PermissionMenu({
   mode,
   disabled,
   change,
+  only,
 }: {
   mode: PermissionMode;
   disabled: boolean;
   change: (mode: PermissionMode) => void;
+  // The modes the session's agent has, where it is not Claude Code (Codex: `codexModes`).
+  only?: readonly PermissionMode[];
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const allowed = usePrefs().bypassPermissions;
   // A session already in that mode shows it, whatever the setting says now.
-  const offered = allowed || mode === bypass.value ? [...modes, bypass] : modes;
+  const offered = (allowed || mode === bypass.value ? [...modes, bypass] : modes).filter(
+    (item) => !only || only.includes(item.value) || item.value === mode,
+  );
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;

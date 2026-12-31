@@ -313,6 +313,37 @@ export class UsageLog {
         }
     return stored;
   }
+  // A model request of Codex's, which tells its tokens to the service itself rather than by OpenTelemetry: kept as
+  // Claude Code's are, from the source `codex`, so that the figures of turns and sessions and the call log count it.
+  // Codex gives no price or timing of a request.
+  record(
+    sessionId: string,
+    request: {
+      model: string;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      cacheWriteTokens: number;
+    },
+    at = Date.now(),
+  ) {
+    this.database
+      .prepare(
+        `INSERT INTO api_requests
+      (at, session_id, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, duration_ms, ttft_ms, source, request_id, prompt_id, device_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, 'codex', NULL, NULL, ?)`,
+      )
+      .run(
+        at,
+        sessionId,
+        request.model.slice(0, 200) || 'codex',
+        request.inputTokens,
+        request.outputTokens,
+        request.cacheReadTokens,
+        request.cacheWriteTokens,
+        this.deviceOf(sessionId),
+      );
+  }
   // Keeps a reading of the quota as its source gave it, for a figure or a period to be traced back later: nothing of
   // whose account it is. One that says what its source said last is not kept again; `/usage` gives the same reset time
   // a fraction of a second apart.
@@ -522,7 +553,7 @@ export class UsageLog {
   turnStats(sessionId: string, turn: { promptIds: string[]; startedAt: number; endedAt: number }) {
     const { streamedTokens, streamedMs, costUsd, ...sums } = this.database
       .prepare(
-        `SELECT ${totals}, COALESCE(SUM(duration_ms), 0) AS modelMs, COALESCE(SUM(source = 'sdk'), 0) AS mainRequests, ${streaming}
+        `SELECT ${totals}, COALESCE(SUM(duration_ms), 0) AS modelMs, COALESCE(SUM(source IN ('sdk', 'codex')), 0) AS mainRequests, ${streaming}
       FROM api_requests WHERE session_id = ? AND (at >= ? AND at <= ?${
         turn.promptIds.length > 0
           ? ` OR prompt_id IN (${turn.promptIds.map(() => '?').join(',')})`

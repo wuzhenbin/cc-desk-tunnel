@@ -1,11 +1,12 @@
 import {
+  agentOf,
   accountReady,
   continues,
   isFragment,
   PROTOCOL_VERSION,
   serverMessageSchema,
 } from '@cc-desk-tunnel/protocol';
-import type { EventPayload, HistoryPage, SessionNotice } from '@cc-desk-tunnel/protocol';
+import type { Agent, EventPayload, HistoryPage, SessionNotice } from '@cc-desk-tunnel/protocol';
 import { HistoryCache } from './historyCache.ts';
 import { say, t } from './i18n.ts';
 import type { Range } from './historyCache.ts';
@@ -56,6 +57,8 @@ type DataMessage = Extract<
       | 'compaction.state'
       | 'identity.state'
       | 'claude.versions'
+      | 'codex.versions'
+      | 'codex.account'
       | 'instructions.state'
       | 'web.settings.state'
       | 'web.totp.setup'
@@ -80,6 +83,11 @@ type Replies = {
   'claude.versions.install': 'claude.versions';
   'claude.versions.remove': 'claude.versions';
   'claude.versions.use': 'claude.versions';
+  'codex.versions.get': 'codex.versions';
+  'codex.versions.install': 'codex.versions';
+  'codex.versions.remove': 'codex.versions';
+  'codex.versions.use': 'codex.versions';
+  'codex.account.read': 'codex.account';
   'instructions.get': 'instructions.state';
   'instructions.update': 'instructions.state';
   'web.settings.get': 'web.settings.state';
@@ -185,7 +193,10 @@ export type ClientState = {
   // still fetching it.
   preparing: number | null;
   model: string | null;
-  // The latest capabilities from any session, for views that are not tied to the selected one.
+  // The agents a new session may have, as the service says; Claude Code alone where it says none.
+  agents: Agent[];
+  // The latest capabilities from any of Claude Code's sessions, for views that are not tied to the selected one. A
+  // Codex session's are Codex's, and only that session's.
   capabilities: NativeCapabilities | null;
   // The plan quota the service holds for its account, as `ready` and each `quota` since gave it. It is the
   // account's: no session's events carry it. Kept while disconnected, as the last reading.
@@ -201,6 +212,8 @@ export type ClientState = {
   // The service's Claude Code versions, as it last said; installing goes on in the background and every window
   // follows it.
   claudeVersions: ClaudeVersions | null;
+  // The service's Codex CLI versions, as it last said, where it has Codex.
+  codexVersions: ClaudeVersions | null;
   // What each session's background tasks last said of themselves, by task: kept while the window is open
   // and nowhere else.
   progress: Record<string, Record<string, TaskProgress>>;
@@ -240,6 +253,7 @@ export class ProxyClient {
     mismatch: false,
     preparing: null,
     model: null,
+    agents: ['claude'],
     capabilities: null,
     quota: null,
     account: null,
@@ -247,6 +261,7 @@ export class ProxyClient {
     compaction: null,
     identity: null,
     claudeVersions: null,
+    codexVersions: null,
     progress: {},
     forwardStates: null,
     forwardRequest: null,
@@ -377,6 +392,7 @@ export class ProxyClient {
       compaction: null,
       identity: null,
       claudeVersions: null,
+      codexVersions: null,
     });
     this.open();
   }
@@ -586,6 +602,7 @@ export class ProxyClient {
           service: message.version,
           update: message.update ?? null,
           model: message.model ?? null,
+          agents: message.agents ?? ['claude'],
           quota: message.quota ?? null,
           identity: message.identity ?? null,
         });
@@ -677,6 +694,12 @@ export class ProxyClient {
         const { type: _type, requestId, ...versions } = message;
         if (requestId && this.pending.has(requestId)) this.results.set(requestId, message);
         this.update({ claudeVersions: versions });
+      } else if (message.type === 'codex.versions') {
+        const { type: _type, requestId, ...versions } = message;
+        if (requestId && this.pending.has(requestId)) this.results.set(requestId, message);
+        this.update({ codexVersions: versions });
+      } else if (message.type === 'codex.account') {
+        if (this.pending.has(message.requestId)) this.results.set(message.requestId, message);
       } else if (message.type === 'service.update') {
         const { type: _type, client, ...update } = message;
         this.update(
@@ -803,7 +826,12 @@ export class ProxyClient {
         this.ahead = Math.min(this.ahead, Date.now() - at);
         if (!['native.metrics', 'native.capabilities', 'native.context'].includes(payload.type))
           this.activity.set(message.event.sessionId, at);
-        if (payload.type === 'native.capabilities') this.update({ capabilities: payload });
+        if (
+          payload.type === 'native.capabilities' &&
+          agentOf(this.state.sessions.find((session) => session.id === message.event.sessionId)) !==
+            'codex'
+        )
+          this.update({ capabilities: payload });
         // The service streams the shown session's events, and may send some of another one's: one of those in a cached
         // history would move its cursor past what was never received, and showing that session again would not fetch it.
         if (message.event.sessionId !== this.state.selectedId) return;

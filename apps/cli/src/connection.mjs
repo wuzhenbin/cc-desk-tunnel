@@ -130,6 +130,8 @@ export class Service extends EventEmitter {
           // A simulated service makes no model requests and counts none.
           this.codex = message.codex;
           this.codexTerminal = message.codexTerminal;
+          // The agents a session may have (Codex as well, where the service has it).
+          this.agents = message.agents ?? ['claude'];
           this.adapter = message.adapter;
           resolve();
         } else if (message.type === 'connection.error') {

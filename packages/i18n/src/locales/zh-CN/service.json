@@ -327,5 +327,28 @@
   },
   "terminalStatus": {
     "clientDirectory": "客户端目录  {{path}}"
+  },
+  "codexRun": {
+    "unavailable": "这个服务没有配置 Codex：在服务端设置 PROXY_CODEX_PATH 后才能新建 Codex 会话。",
+    "agentFixed": "会话发出第一条消息后就不能再换 agent，请新建一个会话。",
+    "cannotStart": "服务端无法启动 Codex（{{detail}}）：请安装 Codex CLI 并检查 PROXY_CODEX_PATH。",
+    "login": "服务端的 Codex 没有登录：请在服务端运行 codex login 后重试。",
+    "threadMissing": "找不到这个会话的 Codex 记录（{{detail}}），没有继续，也没有新建线程。",
+    "threadFailed": "Codex 无法为这个会话新建线程：{{detail}}",
+    "exited": "服务端的 Codex 意外退出：{{detail}}",
+    "elicitation": "有 MCP 服务请 Codex 填写表单，本服务暂时无法显示，已拒绝。",
+    "accountFailed": "没能读取 Codex 账号：{{detail}}",
+    "importNoDevice": "只有连到服务端的电脑才能导入自己的 Codex 会话。",
+    "importNone": "旧版 Codex 通道没有这个目录可导入的会话。"
+  },
+  "codexVersions": {
+    "unavailable": "这个安装只运行 PROXY_CODEX_PATH 指定的 Codex CLI。",
+    "busy": "正在安装或查询 Codex CLI，完成后再试。",
+    "noCustom": "还没有安装自定义版本的 Codex CLI。",
+    "checkFailed": "没能查到 Codex CLI 的最新版本：{{reason}}",
+    "unknownLatest": "npm 没有给出最新版本号：{{found}}",
+    "installFailed": "Codex CLI {{version}} 没有装上：{{reason}}",
+    "wrongVersion": "装好的程序报告版本是 {{found}}，不是 {{version}}。",
+    "disabled": "这个服务没有 Codex：设置 PROXY_CODEX_PATH 才会提供。"
   }
 }

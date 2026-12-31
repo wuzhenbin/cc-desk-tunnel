@@ -230,5 +230,24 @@
     "label": "Generated setup token",
     "copy": "Copy token",
     "close": "Close"
+  },
+  "codex": {
+    "title": "Codex account",
+    "refresh": "Read the Codex account again",
+    "reading": "Reading the Codex account…",
+    "state": "Signed in as",
+    "signedIn": "Signed in",
+    "signedOut": "Not signed in",
+    "signInHint": "Run codex login as the user the service runs as",
+    "plan": "Plan",
+    "version": "Codex CLI on the service",
+    "window": "Limit",
+    "minutes_one": "{{count}}-minute limit",
+    "minutes_other": "{{count}}-minute limit",
+    "hours_one": "{{count}}-hour limit",
+    "hours_other": "{{count}}-hour limit",
+    "days_one": "{{count}}-day limit",
+    "days_other": "{{count}}-day limit",
+    "reached": "A Codex limit has been reached; Codex sessions wait until it resets."
   }
 }

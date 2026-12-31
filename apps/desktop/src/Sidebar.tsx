@@ -355,6 +355,11 @@ export default function Sidebar({
           <AgentToggle session={session} agents={agents} />
           <button type="button" className="session-select" onClick={() => select(session.id)}>
             <strong>{session.title}</strong>
+            {session.agent === 'codex' && (
+              <span className="session-agent" title={t('session:agentKind.codex')}>
+                {t('session:agentKind.codex')}
+              </span>
+            )}
             {session.muted && (
               <span
                 className="session-muted"

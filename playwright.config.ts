@@ -9,6 +9,7 @@ const embedded = /[\\/]browser-[^/\\]+\.spec\.ts$/;
 const mocked = [
   'api-key',
   'approval-reason',
+  'codex-agent',
   'compaction',
   'effort',
   'idle-compaction',

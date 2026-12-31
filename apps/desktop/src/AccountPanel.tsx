@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   UserRound,
   RefreshCw,
@@ -26,6 +26,7 @@ import { IconButton, Page, Row, Switch } from './ui.tsx';
 import { setPrefs, usePrefs } from './prefs.ts';
 import { copyText } from './copy.tsx';
 import HelpLink from './HelpLink.tsx';
+import CodexAccountCard from './CodexAccountCard.tsx';
 import { ApiKeyBilling, ApiKeyCard, CredentialSwitch } from './ApiKeyCard.tsx';
 
 // What the date a stored claude.ai sign-in ends means for the user. Renewing the access token does not move it; the
@@ -63,6 +64,10 @@ export default function AccountPanel({
 }) {
   const t = useT();
   const account = capabilities?.account;
+  // Where the service has Codex, its account is told beside Claude's.
+  const codex = useSyncExternalStore(client.subscribe, () =>
+    client.getSnapshot().agents.includes('codex'),
+  );
   const { quotaReads } = usePrefs();
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -436,6 +441,7 @@ export default function AccountPanel({
           )}
         </div>
       )}
+      {!usageOnly && codex && <CodexAccountCard client={client} />}
       {!usageOnly && (
         <>
           <div className="page-heading account-section-title">

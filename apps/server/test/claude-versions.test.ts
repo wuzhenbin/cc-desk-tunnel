@@ -247,3 +247,49 @@ writeFileSync(join(prefix, 'bin', 'claude'), program, { mode: 0o755 });
     assert.equal(versions.executable('terminal'), '/bin/true');
   },
 );
+
+test('the Codex CLI is installed from its own package, its choice kept apart from Claude Code’s', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'codex-versions-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, 'npm.log');
+  writeFileSync(log, '');
+  process.env.NPM_LOG = log;
+  const npm = join(dir, 'npm.cjs');
+  writeFileSync(
+    npm,
+    `const { mkdirSync, writeFileSync, appendFileSync } = require('node:fs');
+const { join } = require('node:path');
+const args = process.argv.slice(2);
+appendFileSync(process.env.NPM_LOG, args.join(' ') + '\\n');
+if (args[0] === 'view') { process.stdout.write('0.180.0\\n'); process.exit(0); }
+const prefix = args[args.indexOf('--prefix') + 1];
+mkdirSync(join(prefix, 'bin'), { recursive: true });
+writeFileSync(join(prefix, 'bin', 'codex'), args.at(-1).split('@').at(-1));
+`,
+  );
+  const bundled = join(dir, 'codex');
+  writeFileSync(bundled, '0.179.0');
+  const root = join(dir, 'program', 'codex');
+  const versions = new ClaudeVersions({
+    cli: 'codex',
+    root,
+    dataDir: dir,
+    bundled,
+    npm: [process.execPath, npm],
+    // As Codex says it: "codex-cli 0.179.0".
+    versionOf: async (program) => `codex-cli ${readFileSync(program, 'utf8')}`,
+    publish: () => {},
+  });
+  assert.equal((await versions.state()).bundled, '0.179.0');
+  await versions.install('latest');
+  assert.match(readFileSync(log, 'utf8'), /view --no-update-notifier @openai\/codex@latest/);
+  assert.match(readFileSync(log, 'utf8'), /@openai\/codex@0\.180\.0/);
+  versions.use({ chat: 'custom' });
+  assert.equal(versions.executable('chat'), join(root, '0.180.0', 'bin', 'codex'));
+  assert.ok(existsSync(join(dir, 'codex-versions.json')));
+  assert.ok(!existsSync(join(dir, 'claude-versions.json')));
+  const first = versions.install('0.181.0');
+  assert.throws(() => versions.install('0.181.0'), saying(/Codex CLI/));
+  await first;
+  assert.equal((await versions.state()).custom, '0.181.0');
+});

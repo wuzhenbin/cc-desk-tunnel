@@ -640,5 +640,12 @@
     "continues": "Quota used up; continues by itself at {{at}}",
     "resets": "Quota used up; resets at {{at}}",
     "label": "Quota used up"
+  },
+  "agentKind": {
+    "label": "Agent",
+    "claude": "Claude Code",
+    "codex": "Codex",
+    "hint": "The agent this session talks to: chosen before the first message, then kept",
+    "fixed": "This session talks to Codex on the server"
   }
 }

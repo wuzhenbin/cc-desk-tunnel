@@ -3074,3 +3074,37 @@ test('ccdt tell rejects missing, empty or oversized input before connecting', as
   open.write(Buffer.alloc(MAX_FRAME_BYTES + 1, 32));
   await assert.rejects(run(open), tooLong);
 });
+
+test('ccdt acp --agent codex makes Codex sessions and lists only those', async () => {
+  const created = [];
+  const f = scripted(
+    [
+      { id: 'claude-one', title: 'Claude', projectPath: here, updatedAt: '2026-01-02T00:00:00Z' },
+      {
+        id: 'codex-one',
+        title: 'Codex',
+        projectPath: here,
+        agent: 'codex',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+    (command) => {
+      if (command.type === 'session.create') {
+        created.push(command);
+        return { sessionId: 'codex-one' };
+      }
+    },
+  );
+  const client = f.client(undefined, { agent: 'codex' });
+  const init = await client.request('initialize', { protocolVersion: 1 });
+  assert.equal(init.result.agentInfo.title, 'CC Desk Tunnel (Codex)');
+  await client.request('session/new', { cwd: here, mcpServers: [] });
+  assert.equal(created[0].agent, 'codex');
+  const listed = await client.request('session/list', {});
+  assert.deepEqual(
+    listed.result.sessions.map((session) => session.sessionId),
+    ['codex-one'],
+  );
+  client.end();
+  await client.served;
+});

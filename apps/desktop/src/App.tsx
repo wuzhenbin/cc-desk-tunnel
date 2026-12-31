@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import { GithubMark, openProject, project } from './project.tsx';
 import type {
+  Agent,
   Device,
   Effort,
   EventPayload,
@@ -56,6 +57,8 @@ import type {
 import {
   FORCED_UPGRADE_SINCE,
   accountReady,
+  agentOf,
+  codexModes,
   isWindowsPath,
   platformOf,
   projectOf,
@@ -780,7 +783,16 @@ export function App({
     () => events.filter((event) => event.payload.type === 'turn.stats').length,
     [events],
   );
-  const capabilities = latest(events, 'native.capabilities') ?? state.capabilities;
+  // A Codex session offers Codex's models, which only its own events tell; Claude Code's are those of any of its.
+  const capabilities =
+    latest(events, 'native.capabilities') ??
+    (agentOf(selected) === 'codex' ? null : state.capabilities);
+  // A session takes another agent only before its first message (see `session.configure`).
+  const agentChangeable =
+    !!selected &&
+    !selected.activeRun &&
+    !selected.codexThread &&
+    !events.some((event) => event.payload.type === 'message.user');
   const tasks = useMemo(() => tasksOf(events.map((event) => event.payload)), [events]);
   const metrics = latest(events, 'native.metrics');
   const canCompact = !!latest(events, 'native.context')?.persisted;
@@ -1759,6 +1771,7 @@ export function App({
     model?: string | null;
     effort?: Effort | null;
     permissionMode?: PermissionMode;
+    agent?: Agent;
   }) {
     if (!selected) return;
     await act(async () => {
@@ -2450,7 +2463,13 @@ export function App({
         connected &&
         !busy &&
         !selected.activeRun &&
-        (() => void configure({ permissionMode: nextMode(selected.permissionMode) })),
+        (() =>
+          void configure({
+            permissionMode: nextMode(
+              selected.permissionMode,
+              agentOf(selected) === 'codex' ? codexModes : undefined,
+            ),
+          })),
       // The composer handles this before Enter or the command menu can take the key.
       queueSend: false,
       toggleFiles: filesAvailable && toggleFiles,
@@ -3255,6 +3274,8 @@ export function App({
                   void refreshStatus();
                 }}
                 configure={configure}
+                agents={state.agents}
+                agentChangeable={agentChangeable}
                 stop={stopRun}
                 runningBg={selectedRunningBg}
                 onOpenBg={(entries, anchor) => {

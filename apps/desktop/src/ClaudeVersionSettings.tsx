@@ -7,21 +7,34 @@ import { Row, SettingsHeading } from './ui.tsx';
 const versionPattern = /^\d+\.\d+\.\d+$/;
 
 // The Claude Code versions of the service: the bundled one, and a custom one the user installs beside it and chooses
-// for conversations or terminals. Installing goes on in the service; every window follows it.
-export default function ClaudeVersionSettings({ client }: { client: ProxyClient }) {
+// for conversations or terminals. Installing goes on in the service; every window follows it. The Codex CLI's are
+// kept the same way (`cli`), the bundled one being the one PROXY_CODEX_PATH names.
+export default function ClaudeVersionSettings({
+  client,
+  cli = 'claude',
+}: {
+  client: ProxyClient;
+  cli?: 'claude' | 'codex';
+}) {
   const t = useT();
-  const versions = useSyncExternalStore(
-    client.subscribe,
-    () => client.getSnapshot().claudeVersions,
+  const versions = useSyncExternalStore(client.subscribe, () =>
+    cli === 'codex' ? client.getSnapshot().codexVersions : client.getSnapshot().claudeVersions,
   );
+  const k = cli === 'codex' ? 'codexVersions' : 'claudeVersions';
+  const command = {
+    get: cli === 'codex' ? 'codex.versions.get' : 'claude.versions.get',
+    install: cli === 'codex' ? 'codex.versions.install' : 'claude.versions.install',
+    remove: cli === 'codex' ? 'codex.versions.remove' : 'claude.versions.remove',
+    use: cli === 'codex' ? 'codex.versions.use' : 'claude.versions.use',
+  } as const;
   const [failure, setFailure] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [typed, setTyped] = useState('');
   useEffect(() => {
     client
-      .fetch({ type: 'claude.versions.get', check: true })
+      .fetch({ type: command.get, check: true })
       .catch((error: Error) => setFailure(error.message));
-  }, [client]);
+  }, [client, command.get]);
   async function send(command: Parameters<ProxyClient['fetch']>[0]) {
     setFailure(null);
     setSending(true);
@@ -54,33 +67,25 @@ export default function ClaudeVersionSettings({ client }: { client: ProxyClient 
         onChange={({ target }) => {
           const value = target.value as ClaudeUse;
           void send({
-            type: 'claude.versions.use',
+            type: command.use,
             uses: use === 'chat' ? { chat: value } : { terminal: value },
           });
         }}
       >
         <option value="bundled">
-          {t('settings:claudeVersions.bundledOption', { version: bundled ?? '—' })}
+          {t(`settings:${k}.bundledOption`, { version: bundled ?? '—' })}
         </option>
         {custom && (
-          <option value="custom">
-            {t('settings:claudeVersions.customOption', { version: custom })}
-          </option>
+          <option value="custom">{t(`settings:${k}.customOption`, { version: custom })}</option>
         )}
       </select>
     </Row>
   );
   return (
     <>
-      <SettingsHeading help="settings#version">
-        {t('settings:claudeVersions.heading')}
-      </SettingsHeading>
+      <SettingsHeading help="settings#version">{t(`settings:${k}.heading`)}</SettingsHeading>
       <p className="muted page-section-note">
-        {t(
-          versions.available
-            ? 'settings:claudeVersions.intro'
-            : 'settings:claudeVersions.unavailable',
-        )}
+        {t(versions.available ? `settings:${k}.intro` : `settings:${k}.unavailable`)}
       </p>
       {(failure || state === 'failed') && (
         <p className="error-text" role="alert">
@@ -90,88 +95,79 @@ export default function ClaudeVersionSettings({ client }: { client: ProxyClient 
       {state === 'installing' && (
         <p className="muted page-section-note" role="status">
           {versions.target
-            ? t('settings:claudeVersions.installing', { version: versions.target })
-            : t('settings:claudeVersions.checking')}
+            ? t(`settings:${k}.installing`, { version: versions.target })
+            : t(`settings:${k}.checking`)}
         </p>
       )}
       <div className="settings-list card">
-        <Row
-          title={t('settings:claudeVersions.bundled')}
-          detail={t('settings:claudeVersions.bundledDetail')}
-        >
+        <Row title={t(`settings:${k}.bundled`)} detail={t(`settings:${k}.bundledDetail`)}>
           <span className="setting-value">{bundled ?? '—'}</span>
         </Row>
         {versions.available && (
           <>
-            <Row
-              title={t('settings:claudeVersions.custom')}
-              detail={t('settings:claudeVersions.customDetail')}
-            >
+            <Row title={t(`settings:${k}.custom`)} detail={t(`settings:${k}.customDetail`)}>
               <span className="setting-actions">
                 {/* Whether one is installed reads at a glance, as a state beside the row. */}
                 <span
                   className={`claude-version-state${state === 'installing' ? ' installing' : custom ? ' installed' : ''}`}
                 >
                   {state === 'installing'
-                    ? t('settings:claudeVersions.installingState')
+                    ? t(`settings:${k}.installingState`)
                     : custom
-                      ? t('settings:claudeVersions.installed', { version: custom })
-                      : t('settings:claudeVersions.none')}
+                      ? t(`settings:${k}.installed`, { version: custom })
+                      : t(`settings:${k}.none`)}
                 </span>
                 {custom && (
                   <button
                     type="button"
                     className="button"
                     disabled={busy}
-                    onClick={() => void send({ type: 'claude.versions.remove' })}
+                    onClick={() => void send({ type: command.remove })}
                   >
-                    {t('settings:claudeVersions.remove')}
+                    {t(`settings:${k}.remove`)}
                   </button>
                 )}
               </span>
             </Row>
             <Row
-              title={t('settings:claudeVersions.latest')}
+              title={t(`settings:${k}.latest`)}
               detail={
                 state === 'checking'
-                  ? t('settings:claudeVersions.checking')
+                  ? t(`settings:${k}.checking`)
                   : latest
-                    ? t('settings:claudeVersions.latestDetail', { version: latest })
-                    : t('settings:claudeVersions.latestUnknown')
+                    ? t(`settings:${k}.latestDetail`, { version: latest })
+                    : t(`settings:${k}.latestUnknown`)
               }
             >
               <button
                 type="button"
                 className="button primary"
                 disabled={busy || (!!latest && latest === custom)}
-                onClick={() => void send({ type: 'claude.versions.install', version: 'latest' })}
+                onClick={() => void send({ type: command.install, version: 'latest' })}
               >
                 {latest && latest === custom
-                  ? t('settings:claudeVersions.upToDate')
+                  ? t(`settings:${k}.upToDate`)
                   : latest
-                    ? t('settings:claudeVersions.installVersion', { version: latest })
-                    : t('settings:claudeVersions.installLatest')}
+                    ? t(`settings:${k}.installVersion`, { version: latest })
+                    : t(`settings:${k}.installLatest`)}
               </button>
             </Row>
-            <Row
-              title={t('settings:claudeVersions.specific')}
-              detail={t('settings:claudeVersions.specificDetail')}
-            >
+            <Row title={t(`settings:${k}.specific`)} detail={t(`settings:${k}.specificDetail`)}>
               <form
                 className="setting-actions"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (versionPattern.test(wanted))
-                    void send({ type: 'claude.versions.install', version: wanted }).then(
+                    void send({ type: command.install, version: wanted }).then(
                       (done) => done && setTyped(''),
                     );
                 }}
               >
                 <input
-                  aria-label={t('settings:claudeVersions.specific')}
+                  aria-label={t(`settings:${k}.specific`)}
                   value={typed}
-                  placeholder={t('settings:claudeVersions.specificPlaceholder', {
-                    version: latest ?? '2.1.0',
+                  placeholder={t(`settings:${k}.specificPlaceholder`, {
+                    version: latest ?? (cli === 'codex' ? '0.179.0' : '2.1.0'),
                   })}
                   maxLength={20}
                   spellCheck={false}
@@ -179,20 +175,12 @@ export default function ClaudeVersionSettings({ client }: { client: ProxyClient 
                   onChange={(event) => setTyped(event.target.value)}
                 />
                 <button className="button" disabled={busy || !versionPattern.test(wanted)}>
-                  {t('settings:claudeVersions.install')}
+                  {t(`settings:${k}.install`)}
                 </button>
               </form>
             </Row>
-            {option(
-              'chat',
-              t('settings:claudeVersions.chat'),
-              t('settings:claudeVersions.chatDetail'),
-            )}
-            {option(
-              'terminal',
-              t('settings:claudeVersions.terminal'),
-              t('settings:claudeVersions.terminalDetail'),
-            )}
+            {option('chat', t(`settings:${k}.chat`), t(`settings:${k}.chatDetail`))}
+            {option('terminal', t(`settings:${k}.terminal`), t(`settings:${k}.terminalDetail`))}
           </>
         )}
       </div>

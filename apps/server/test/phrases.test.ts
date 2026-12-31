@@ -208,6 +208,30 @@ const said: [ReturnType<typeof phrase>, string][] = [
   [phrase('service:bg.stillRunning', { name: 'dev-web' }), '后台服务“dev-web”仍在运行，请先停止。'],
   [phrase('service:bg.alreadyRunning', { name: 'dev-web' }), '后台服务“dev-web”已在运行。'],
   [phrase('service:device.nameTaken', { name: '书房' }), '已有电脑叫“书房”，换一个名字。'],
+  [
+    phrase('service:codexRun.cannotStart', { detail: 'ENOENT' }),
+    '服务端无法启动 Codex（ENOENT）：请安装 Codex CLI 并检查 PROXY_CODEX_PATH。',
+  ],
+  [
+    phrase('service:codexRun.threadMissing', { detail: 'E' }),
+    '找不到这个会话的 Codex 记录（E），没有继续，也没有新建线程。',
+  ],
+  [phrase('service:codexRun.threadFailed', { detail: 'E' }), 'Codex 无法为这个会话新建线程：E'],
+  [phrase('service:codexRun.exited', { detail: 'E' }), '服务端的 Codex 意外退出：E'],
+  [phrase('service:codexRun.accountFailed', { detail: 'E' }), '没能读取 Codex 账号：E'],
+  [
+    phrase('service:codexVersions.checkFailed', { reason: 'E' }),
+    '没能查到 Codex CLI 的最新版本：E',
+  ],
+  [phrase('service:codexVersions.unknownLatest', { found: 'x' }), 'npm 没有给出最新版本号：x'],
+  [
+    phrase('service:codexVersions.installFailed', { version: '0.180.0', reason: 'E' }),
+    'Codex CLI 0.180.0 没有装上：E',
+  ],
+  [
+    phrase('service:codexVersions.wrongVersion', { version: '0.180.0', found: '0.1.0' }),
+    '装好的程序报告版本是 0.1.0，不是 0.180.0。',
+  ],
 ];
 
 test('in Chinese the service says what it said before it sent phrases', () => {

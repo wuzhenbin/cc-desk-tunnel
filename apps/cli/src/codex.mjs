@@ -25,6 +25,7 @@ export function parseCodex(args) {
     options: {
       line: { type: 'boolean' },
       native: { type: 'boolean' },
+      legacy: { type: 'boolean' },
       image: { type: 'string', short: 'i', multiple: true },
       model: { type: 'string', short: 'm' },
       continue: { type: 'boolean', short: 'c' },
@@ -52,6 +53,40 @@ export function parseCodex(args) {
   if (v['no-yolo'] && mode === 'bypassPermissions') throw Error(t('cli:codex.yoloConflict'));
   return { ...v, yolo: !v['no-yolo'] && mode !== 'default' };
 }
+
+// The ccdt command a codexdt one is, where the service has Codex sessions (`ready.agents`): a Codex session of the
+// service's, which every client shows, in place of the Codex channel of old. codexdt asks about nothing by default
+// (YOLO), and keeps doing so; --no-yolo asks about every command.
+export function sessionArgs(values) {
+  const base = ['--agent', 'codex'];
+  if (values.server) base.push('--server', values.server);
+  if (values.select) base.push('-s');
+  base.push(...(values.yolo ? ['--yolo'] : ['--permission-mode', 'default']));
+  if (values.model) base.push('--model', values.model);
+  if (values.print !== undefined)
+    return [
+      '-p',
+      ...(values.continue ? ['-c'] : []),
+      ...(values.resume ? ['-r', values.resume] : []),
+      ...base,
+      values.print,
+    ];
+  if (values.resume) return ['open', values.resume, ...base];
+  return [
+    // Without -c a new session, as codexdt always started one; with it, this folder's latest Codex session.
+    ...(values.continue ? [] : ['new']),
+    ...base,
+    ...(values.prompt ? ['--message', values.prompt] : []),
+  ];
+}
+// Whether codexdt goes through the service's sessions: everything but the modes of the Codex channel of old, which
+// the client runs (--native, --line, an image of this computer's) or --legacy asks for.
+export const throughSessions = (values, service) =>
+  !values.line &&
+  !values.native &&
+  !values.image &&
+  !values.legacy &&
+  !!service.agents?.includes('codex');
 
 async function chat(service, v) {
   if (!service.codex) throw Error(t('cli:codex.notEnabled'));
@@ -187,6 +222,19 @@ async function acp(args) {
     throw Error(t('cli:codex.acp.options'));
   const config = new Config();
   useLanguage(config.language);
+  // A service with Codex sessions serves ACP as ccdt does, a Codex session for each of the client's.
+  if (!values.legacy) {
+    const service = await signIn(config, values, true, false);
+    const sessions = !!service.agents?.includes('codex');
+    await service.close();
+    if (sessions)
+      return await main([
+        'acp',
+        '--agent',
+        'codex',
+        ...(values.server ? ['--server', values.server] : []),
+      ]);
+  }
   return await serveCodexAcp({
     connect: () => signIn(config, values, true, false),
     yolo: values.yolo,
@@ -220,6 +268,11 @@ export async function codexMain(args) {
     const config = new Config();
     useLanguage(config.language);
     const service = await signIn(config, values, true, false);
+    // The service's Codex sessions: ccdt does the rest, with its own connection.
+    if (throughSessions(values, service)) {
+      await service.close();
+      return await main(sessionArgs(values));
+    }
     try {
       if (
         !values.line &&

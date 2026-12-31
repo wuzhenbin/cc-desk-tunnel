@@ -24,6 +24,24 @@ export const said = (message, code = EXIT.error) =>
   Object.assign(new Error(message), { exit: code });
 
 // A session named by its ID or the start of it.
+// The Codex sessions the Codex channel of old kept for this folder, taken in as the service's (codex.import): the one
+// `thread` names, or all of them, answered with that one or the latest. Undefined where there is none, or the service
+// has no Codex sessions.
+export async function importedCodex(service, here, thread) {
+  if (!service.agents?.includes('codex')) return undefined;
+  try {
+    const reply = await service.request({
+      type: 'codex.import',
+      projectPath: here,
+      windows: process.platform === 'win32',
+      ...(thread ? { thread } : {}),
+    });
+    return service.sessions.get(reply.sessionId);
+  } catch {
+    return undefined;
+  }
+}
+
 export function findSession(sessions, ref) {
   const key = String(ref ?? '')
     .trim()

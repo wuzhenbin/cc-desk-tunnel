@@ -95,6 +95,13 @@ export type PermissionMode = z.infer<typeof permissionModeSchema>;
 export const planModeSchema = z.enum(['auto', 'acceptEdits', 'default']);
 export type PlanMode = z.infer<typeof planModeSchema>;
 export const effortSchema = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+// The agent a session talks to, chosen as it is made and kept from its first message on: Claude Code, or Codex where
+// the service has it (`ready.agents`). A session that names none is Claude Code's, as every one was before.
+export const agentSchema = z.enum(['claude', 'codex']);
+export type Agent = z.infer<typeof agentSchema>;
+export const agentOf = (session?: { agent?: Agent } | null): Agent => session?.agent ?? 'claude';
+// The modes a Codex session offers: those that map onto Codex's own approvals (see docs/feature/codex-adapter).
+export const codexModes = ['default', 'acceptEdits', 'bypassPermissions'] as const;
 export type Effort = z.infer<typeof effortSchema>;
 export const modelInfoSchema = z.object({
   value: z.string(),
@@ -657,6 +664,10 @@ export const sessionSchema = z.object({
   // project, which all sessions of the project share. A fork keeps it from the session it was forked from.
   // Sessions from before projects had one leave it out and work in a directory named after themselves.
   nativeRoot: id.optional(),
+  // Codex's session, where it is not Claude Code's (`agentOf`); a Codex session holds its context in the service's
+  // Codex thread, which `codexThread` names once its first run started it.
+  agent: agentSchema.optional(),
+  codexThread: z.string().min(1).max(200).optional(),
   // The project whose memory the session uses in place of that of the project it is in, as the user chose it: a
   // project of a computer, by the computer's ID and the folder's path (see `projectSchema.memory`).
   memory: z.object({ device: id, path: z.string().min(1).max(2048) }).optional(),
@@ -792,6 +803,36 @@ export const claudeVersionsSchema = z.object({
   detail: wordsSchema.optional(),
 });
 export type ClaudeVersions = z.infer<typeof claudeVersionsSchema>;
+// The Codex CLI versions of the service, as Claude Code's are: `bundled` is the one PROXY_CODEX_PATH names, the custom
+// one an npm release installed beside it. `chat` is what Codex sessions start; `terminal`, a Codex session's terminal.
+export const codexVersionsSchema = claudeVersionsSchema;
+export type CodexVersions = ClaudeVersions;
+// A window of the Codex account's rate limits: how much of it is used, and when it resets (seconds since the epoch).
+export const codexLimitWindowSchema = z.object({
+  usedPercent: z.number(),
+  windowMinutes: z.number().int().nonnegative().optional(),
+  resetsAt: z.number().int().optional(),
+});
+// The Codex account the service's Codex is signed in to, and how its limits stand, as Codex tells them.
+export const codexAccountSchema = z.object({
+  signedIn: z.boolean(),
+  // `chatgpt` (a ChatGPT plan) or `apiKey`.
+  kind: z.string().max(40).optional(),
+  email: z.string().max(320).optional(),
+  plan: z.string().max(80).optional(),
+  limits: z
+    .object({
+      primary: codexLimitWindowSchema.optional(),
+      secondary: codexLimitWindowSchema.optional(),
+      // What limit was reached, where one was.
+      reached: z.string().max(80).optional(),
+    })
+    .optional(),
+  version: z.string().max(80).optional(),
+  // Why it could not be read.
+  detail: wordsSchema.optional(),
+});
+export type CodexAccount = z.infer<typeof codexAccountSchema>;
 const request = { requestId: id };
 
 // What tells this service from the user's others, where windows and terminals of several stand side by side: a
@@ -865,6 +906,7 @@ export const commandSchema = z.discriminatedUnion('type', [
       ...request,
       title: z.string().trim().min(1).max(120),
       autoTitle: z.literal(true).optional(),
+      agent: agentSchema.optional(),
     })
     .strict(),
   // On the computer of this connection, whose folder becomes a project unless the session is `plain`, or on
@@ -880,6 +922,8 @@ export const commandSchema = z.discriminatedUnion('type', [
       deviceId: id.optional(),
       // A session of no project, in a folder made for it alone.
       plain: z.literal(true).optional(),
+      // Claude Code by default; Codex only where the service offers it (`ready.agents`).
+      agent: agentSchema.optional(),
     })
     .strict(),
   z.object({ type: z.literal('account.status'), ...request }).strict(),
@@ -992,6 +1036,42 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('claude.versions.remove'), ...request }).strict(),
   z
     .object({
+      type: z.literal('codex.versions.get'),
+      ...request,
+      check: z.literal(true).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('codex.versions.install'),
+      ...request,
+      version: z.union([versionSchema, z.literal('latest')]),
+    })
+    .strict(),
+  z.object({ type: z.literal('codex.versions.remove'), ...request }).strict(),
+  z
+    .object({
+      type: z.literal('codex.versions.use'),
+      ...request,
+      uses: claudeUsesSchema.partial().strict(),
+    })
+    .strict(),
+  // Reads the Codex account and its limits anew (see `codex.account`).
+  z.object({ type: z.literal('codex.account.read'), ...request }).strict(),
+  // Makes Codex sessions of the threads the Codex channel of old kept for this computer and folder: the one `thread`
+  // names (its Codex thread ID, or the channel's own `codex-…` ID), or all of them. One imported before is not again.
+  // Answered with the session of `thread`, or of the latest.
+  z
+    .object({
+      type: z.literal('codex.import'),
+      ...request,
+      projectPath: z.string().min(1).max(4096),
+      windows: z.boolean(),
+      thread: z.string().min(1).max(200).optional(),
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal('claude.versions.use'),
       ...request,
       uses: claudeUsesSchema.partial().strict(),
@@ -1040,6 +1120,8 @@ export const commandSchema = z.discriminatedUnion('type', [
       permissionMode: permissionModeSchema,
       model: z.string().trim().min(1).max(200).nullable().optional(),
       effort: effortSchema.nullable().optional(),
+      // Another agent for a session that has not started yet: none of its messages has been sent.
+      agent: agentSchema.optional(),
     })
     .strict(),
   // Mutes a session's notifications, or lets them be heard again, during a run as well.
@@ -1546,6 +1628,8 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
     protocolVersion: z.literal(PROTOCOL_VERSION),
     connectionId: id,
     adapter: z.enum(['simulation', 'claude-code']),
+    // The agents a new session may have; a service from before Codex sessions says none and has only Claude Code.
+    agents: z.array(agentSchema).optional(),
     model: z.string().optional(),
     // The service's own release version, and where it stands against the published releases if it follows them.
     version: versionSchema,
@@ -1647,6 +1731,12 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
     requestId: id.optional(),
     ...claudeVersionsSchema.shape,
   }),
+  z.object({
+    type: z.literal('codex.versions'),
+    requestId: id.optional(),
+    ...codexVersionsSchema.shape,
+  }),
+  z.object({ type: z.literal('codex.account'), requestId: id, ...codexAccountSchema.shape }),
   z.object({
     type: z.literal('instructions.state'),
     requestId: id,

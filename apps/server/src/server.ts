@@ -1,4 +1,15 @@
-import { codexGateway } from './codex.ts';
+import { codexGateway, sessions as codexChannelSessions } from './codex.ts';
+import {
+  codexInstructions,
+  codexMcpConfig,
+  forkCodexThread,
+  readCodexAccount,
+  readCodexStatus,
+  readCodexThreads,
+  runCodex,
+} from './codex-run.ts';
+import { CodexSessionTerminal } from './codex-session-terminal.ts';
+import type { CodexOptions } from './codex-run.ts';
 import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { createReadStream, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -18,6 +29,7 @@ import {
   renameSession,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
+  agentOf,
   authSchema,
   commandSchema,
   requestIdOf,
@@ -54,8 +66,12 @@ import {
   terminalControlSchema,
   webActivitySchema,
   webAuthSchema,
+  codexModes,
 } from '@cc-desk-tunnel/protocol';
 import type {
+  Agent,
+  CodexAccount,
+  PermissionMode,
   AccountState,
   BgAnswer,
   BgOffer,
@@ -279,6 +295,9 @@ type Terminal = {
   closedBy?: Peer;
   device: string;
   process?: NativeTerminal;
+  // A Codex session's terminal: the official Codex TUI on a bridge of the service's (codex-session-terminal.ts). What
+  // follows Claude Code's record and hooks does not apply to it; `continued` keeps only what every terminal has.
+  codex?: CodexSessionTerminal;
   idle?: ReturnType<typeof setTimeout>;
   // How the terminal continues its session: what it adds to the session, read from the CLI's record (see
   // `TerminalFollow`), its own files and how far its hooks were read, what its CLI was last doing, the time of the last
@@ -331,6 +350,8 @@ export type ServerOptions = {
   allowedOrigins?: string[];
   claude?: ClaudeOptions;
   codexPath?: string;
+  // How many Codex sessions may run at once, of the runs and terminals the service holds (`maxRuns`); 8 by default.
+  codexMaxRuns?: number;
   tunnel?: TunnelOptions;
   tls?: { cert: Buffer; key: Buffer };
   reverseProxy?: boolean;
@@ -345,6 +366,8 @@ export type ServerOptions = {
   // Where the custom Claude Code is installed (see claude-versions.ts); by default in the directory of the programs
   // of `updates`, and without that there is none.
   claudeDir?: string;
+  // Where a custom Codex CLI is installed; by default in the directory of the programs the service upgrades to.
+  codexDir?: string;
   // How long the runs of a computer go on after its last connection broke, for it to come back to. By default
   // five minutes with the real CLI and none in simulation.
   graceMs?: number;
@@ -460,6 +483,20 @@ export function createProxyServer(options: ServerOptions) {
   const codex = options.codexPath
     ? codexGateway(options.dataDir, options.codexPath, capacity)
     : undefined;
+  // Codex as an agent of the service's sessions, beside Claude Code (codex-run.ts): where the service runs the real CLI
+  // and has been given Codex. What Codex last said it offers stands for a new Codex session's until its first run.
+  const codexSessions: CodexOptions | undefined =
+    options.claude && options.codexPath
+      ? {
+          executable: options.codexPath,
+          confinement: options.claude.confinement,
+          help: options.claude.help,
+        }
+      : undefined;
+  const codexLimit = Math.max(1, options.codexMaxRuns ?? 8);
+  let codexKnown: Extract<EventPayload, { type: 'native.capabilities' }> | undefined;
+  let codexReading: Promise<void> | undefined;
+  const agents = codexSessions ? (['claude', 'codex'] as const) : undefined;
   // Background work that close() waits for.
   const tasks = new Set<Promise<unknown>>();
   const tunnelTasks = new Set<Promise<unknown>>();
@@ -509,6 +546,21 @@ export function createProxyServer(options: ServerOptions) {
         publish: (state) => broadcast({ type: 'claude.versions', ...state }),
       })
     : undefined;
+  // The Codex CLI the Codex sessions start, as Claude Code's: the one PROXY_CODEX_PATH names, or one installed beside it.
+  const codexVersions = codexSessions
+    ? new ClaudeVersions({
+        cli: 'codex',
+        root: options.codexDir ?? (programDir ? join(programDir, 'codex') : undefined),
+        dataDir: options.dataDir,
+        bundled: codexSessions.executable,
+        publish: (state) => broadcast({ type: 'codex.versions', ...state }),
+      })
+    : undefined;
+  // How Codex starts now, for a session's run or its terminal: with the version chosen for that.
+  const codexNow = (use: 'chat' | 'terminal' = 'chat'): CodexOptions => ({
+    ...codexSessions!,
+    executable: codexVersions?.executable(use) ?? codexSessions!.executable,
+  });
   // The options a CLI starts with now: with the credential in use, read anew for each start.
   const withCredential = (claude: ClaudeOptions): ClaudeOptions => {
     const launch = credentialLaunch(store.directory);
@@ -964,6 +1016,8 @@ export function createProxyServer(options: ServerOptions) {
   // `atPrompt`). A session compacted since its last turn, smaller than the setting by what the CLI shows now, or one
   // the CLI left for another native session, is not.
   async function compactTerminal(terminal: Terminal, stillDue: () => boolean) {
+    // Codex compacts by itself, and its TUI's /compact is the user's.
+    if (terminal.codex) return;
     const { continued } = terminal;
     const turn = store.lastCachedTurn(terminal.sessionId);
     if (continued.elsewhere || !turn) return;
@@ -1018,6 +1072,7 @@ export function createProxyServer(options: ServerOptions) {
     }
   }
   async function resumeInTerminal(terminal: Terminal, due: () => boolean) {
+    if (terminal.codex) return false;
     const { continued } = terminal;
     const free = async () =>
       continued.activity === 'idle' &&
@@ -1201,6 +1256,90 @@ export function createProxyServer(options: ServerOptions) {
       sessionId,
     });
   }
+  // The agent a new session asks for, where the service has it.
+  function agentAvailable(agent: Agent | undefined): Agent {
+    if (agent === 'codex' && !codexSessions)
+      throw new DomainError('agent_unavailable', phrase('service:codexRun.unavailable'));
+    return agent ?? 'claude';
+  }
+  // A Codex session's mode is one Codex has a counterpart of (see `codexMode`).
+  const codexModeOf = (mode: PermissionMode): PermissionMode =>
+    (codexModes as readonly string[]).includes(mode) ? mode : 'default';
+  // A new Codex session offers Codex's models and account from the start, as Codex last told them; the first time, the
+  // service asks Codex, and the session has them once it answered.
+  function offerCodex(sessionId: string, runId: string) {
+    const offer = () => {
+      if (!codexKnown) return;
+      try {
+        if (agentOf(store.get(sessionId).session) === 'codex') record(sessionId, runId, codexKnown);
+      } catch {
+        // The session is gone meanwhile.
+      }
+    };
+    if (codexKnown || !codexSessions) return offer();
+    codexReading ??= readCodexStatus(codexNow(), nativeDirectory(store.directory, 'codex-status'))
+      .then(({ capabilities }) => {
+        codexKnown = capabilities;
+      })
+      .catch(() => {})
+      .finally(() => {
+        codexReading = undefined;
+      });
+    track(codexReading.then(offer));
+  }
+  // How a run asks the user about a call, from every window and computer alike: the first answer counts.
+  function approver(run: Run): ClaudeRun['approve'] {
+    return (toolId, waiting, why, timed) => {
+      if (run.controller.signal.aborted) return Promise.resolve({ allowed: false });
+      const times = timed ? run.countdowns.capped() : undefined;
+      if (times !== undefined) return Promise.resolve({ allowed: false, expired: { times } });
+      const approvalId = randomUUID();
+      if (waiting === 'question') run.questions.add(approvalId);
+      if (waiting === 'plan') run.plans.add(approvalId);
+      return new Promise((resolve) => {
+        run.approvals.set(approvalId, (allowed, answers, unanswered, plan, expired) => {
+          run.countdowns.stop(approvalId);
+          run.questions.delete(approvalId);
+          run.plans.delete(approvalId);
+          emit(run, {
+            type: 'approval.resolved',
+            approvalId,
+            allowed,
+            ...planned(allowed, plan),
+            ...(expired ? { expired: true } : {}),
+          });
+          resolve({ allowed, answers, unanswered, plan, ...(expired ? { expired: {} } : {}) });
+        });
+        const deadline = timed
+          ? run.countdowns.start(approvalId, () =>
+              answerApproval(
+                run,
+                approvalId,
+                false,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                true,
+              ),
+            )
+          : undefined;
+        emit(run, {
+          type: 'approval.requested',
+          approvalId,
+          toolId,
+          ...why,
+          ...(deadline ? { deadline: new Date(deadline).toISOString() } : {}),
+        });
+        emit(run, {
+          type: 'run.status',
+          status: 'awaiting_approval',
+          connectionId: run.connectionId,
+          waiting: waiting === 'plan' ? 'approval' : waiting,
+        });
+      });
+    };
+  }
   async function native(run: Run) {
     try {
       const { session } = store.get(run.sessionId);
@@ -1230,6 +1369,53 @@ export function createProxyServer(options: ServerOptions) {
       };
       const said = store.promptValues(run.sessionId);
       const memory = store.memoryOf(session);
+      if (agentOf(session) === 'codex') {
+        if (!codexSessions)
+          throw new DomainError('agent_unavailable', phrase('service:codexRun.unavailable'));
+        const status = await runCodex(codexNow(), {
+          sessionId: run.sessionId,
+          nativeRoot: session.nativeRoot ?? session.id,
+          projectPath: said.projectPath,
+          ...(memory ? { memory } : {}),
+          ...(own ? { execution: said.execution } : {}),
+          ...(mcp
+            ? {
+                mcpServers: mcp.servers,
+                ...(mcp.deviceKey
+                  ? {
+                      mcpPrompt: {
+                        deviceKey: mcp.deviceKey,
+                        deviceName: spokenOf(seats.get(run.device)?.place ?? session.device),
+                      },
+                    }
+                  : {}),
+              }
+            : {}),
+          permissionMode: session.permissionMode,
+          model: session.model,
+          effort: session.effort,
+          input: run.input!,
+          controls: run.controls,
+          turnEnded: (turn) => track(run.stats(() => turnStats(run, turn))),
+          dataDir: store.directory,
+          thread: session.codexThread,
+          bindThread: (thread) =>
+            broadcast({
+              type: 'session.updated',
+              session: store.bindCodexThread(run.sessionId, thread),
+            }),
+          usage: (request) => usage.record(run.sessionId, request),
+          signal: run.controller.signal,
+          ssh,
+          emit: (event) => {
+            if (event.type === 'native.capabilities') codexKnown = event;
+            emit(run, event);
+          },
+          approve: approver(run),
+        });
+        finish(run, status, status === 'cancelled' ? run.cancelReason : undefined);
+        return;
+      }
       const status = await runClaude(chatClaude(), {
         agent: (change) => subagents.change(run.sessionId, change),
         sessionId: run.sessionId,
@@ -1274,56 +1460,7 @@ export function createProxyServer(options: ServerOptions) {
         signal: run.controller.signal,
         ssh,
         emit: (event) => emit(run, event),
-        approve: (toolId, waiting, why, timed) => {
-          if (run.controller.signal.aborted) return Promise.resolve({ allowed: false });
-          const times = timed ? run.countdowns.capped() : undefined;
-          if (times !== undefined) return Promise.resolve({ allowed: false, expired: { times } });
-          const approvalId = randomUUID();
-          if (waiting === 'question') run.questions.add(approvalId);
-          if (waiting === 'plan') run.plans.add(approvalId);
-          return new Promise((resolve) => {
-            run.approvals.set(approvalId, (allowed, answers, unanswered, plan, expired) => {
-              run.countdowns.stop(approvalId);
-              run.questions.delete(approvalId);
-              run.plans.delete(approvalId);
-              emit(run, {
-                type: 'approval.resolved',
-                approvalId,
-                allowed,
-                ...planned(allowed, plan),
-                ...(expired ? { expired: true } : {}),
-              });
-              resolve({ allowed, answers, unanswered, plan, ...(expired ? { expired: {} } : {}) });
-            });
-            const deadline = timed
-              ? run.countdowns.start(approvalId, () =>
-                  answerApproval(
-                    run,
-                    approvalId,
-                    false,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    true,
-                  ),
-                )
-              : undefined;
-            emit(run, {
-              type: 'approval.requested',
-              approvalId,
-              toolId,
-              ...why,
-              ...(deadline ? { deadline: new Date(deadline).toISOString() } : {}),
-            });
-            emit(run, {
-              type: 'run.status',
-              status: 'awaiting_approval',
-              connectionId: run.connectionId,
-              waiting: waiting === 'plan' ? 'approval' : waiting,
-            });
-          });
-        },
+        approve: approver(run),
       });
       // A stop the run went on after, with what the user sent meanwhile, is no reason for how it ended.
       finish(run, status, status === 'cancelled' ? run.cancelReason : undefined);
@@ -1482,6 +1619,19 @@ export function createProxyServer(options: ServerOptions) {
   async function readStatus(peer: Peer, command: CommandOf<'session.status'>) {
     if (!options.claude)
       throw new DomainError('native_unavailable', phrase('service:simulation.noAccountState'));
+    if (agentOf(store.get(command.sessionId).session) === 'codex') {
+      if (!codexSessions)
+        throw new DomainError('agent_unavailable', phrase('service:codexRun.unavailable'));
+      const { capabilities } = await readCodexStatus(
+        codexNow(),
+        nativeDirectory(store.directory, 'codex-status'),
+      );
+      codexKnown = capabilities;
+      const event = record(command.sessionId, command.requestId, capabilities, { untold: true });
+      if (!peer.subscriptions.has(command.sessionId)) send(peer, { type: 'session.event', event });
+      updated(command.sessionId);
+      return;
+    }
     // An API key has no plan quota to read.
     const quota = command.quota && readCredentials(store.directory).use !== 'api-key';
     // Whoever asked for the quota is told why none came. What was read all the same, the service has taken in by then.
@@ -1546,6 +1696,15 @@ export function createProxyServer(options: ServerOptions) {
     const terminal = terminals.get(command.sessionId);
     if (!terminal?.process || terminal.id !== command.terminalId)
       throw new DomainError('terminal_inactive', phrase('service:terminal.ended'));
+    // Codex takes it from the service itself: into the turn under way, or as one of its own, which its TUI shows.
+    if (terminal.codex) {
+      try {
+        await terminal.codex.say(command.text, randomUUID());
+      } catch {
+        throw new DomainError('terminal_unready', phrase('service:terminal.unready'));
+      }
+      return;
+    }
     if (terminal.continued.activity === 'waiting')
       throw new DomainError('terminal_waiting', phrase('service:terminal.waiting'));
     if ((await terminal.process.atPrompt()) === false)
@@ -1556,6 +1715,8 @@ export function createProxyServer(options: ServerOptions) {
   async function openTerminal(peer: Peer, command: CommandOf<'terminal.open'>, session: Session) {
     if (!options.claude)
       throw new DomainError('native_unavailable', phrase('service:simulation.noTerminal'));
+    if (agentOf(session) === 'codex' && !codexSessions)
+      throw new DomainError('agent_unavailable', phrase('service:codexRun.unavailable'));
     const running = terminals.get(command.sessionId);
     // A ccdt back from a lost connection shows its terminal again, and does not take the session up anew once it ended.
     if (command.terminalId && running?.id !== command.terminalId)
@@ -1567,6 +1728,7 @@ export function createProxyServer(options: ServerOptions) {
     const ssh = seats.get(device)?.door?.ssh;
     if (!ssh && device !== serverDevice.id)
       throw new DomainError('execution_offline', phrase('service:device.notReadyShort'));
+    if (agentOf(session) === 'codex') return openCodexTerminal(peer, command, session, device, ssh);
     room();
     const id = randomUUID();
     const directory = join(store.directory, 'terminals');
@@ -1780,6 +1942,232 @@ export function createProxyServer(options: ServerOptions) {
       throw new DomainError('terminal_failed', phrase('service:terminal.startFailed'));
     }
   }
+  // The threads the Codex channel of old kept for the peer's computer and a folder of it, made Codex sessions there
+  // that take them up. Only what the channel kept for that computer is taken: a thread ID alone is no one's to claim.
+  async function importCodex(peer: Peer, command: CommandOf<'codex.import'>) {
+    if (!codexSessions)
+      throw new DomainError('agent_unavailable', phrase('service:codexRun.unavailable'));
+    const device = peer.device;
+    if (!device) throw new DomainError('device_unknown', phrase('service:codexRun.importNoDevice'));
+    const kept = codexChannelSessions(
+      options.dataDir,
+      device.id,
+      command.projectPath,
+      command.windows,
+    ).list();
+    const wanted = command.thread
+      ? kept.filter((entry) => entry.thread === command.thread || entry.id === command.thread)
+      : kept;
+    const threads = wanted.map((entry) => entry.thread).filter(Boolean);
+    if (!threads.length) throw new DomainError('not_found', phrase('service:codexRun.importNone'));
+    const fresh = threads.filter((thread) => !store.withCodexThread(thread));
+    const named = fresh.length
+      ? await readCodexThreads(codexNow(), nativeDirectory(store.directory, 'codex-status'), fresh)
+      : new Map<string, { title?: string }>();
+    const ids: string[] = [];
+    // Oldest first, for the latest to be the newest session.
+    for (const thread of [...threads].reverse()) {
+      const before = store.withCodexThread(thread);
+      if (before) {
+        ids.unshift(before.id);
+        continue;
+      }
+      const found = named.get(thread);
+      if (!found) continue;
+      // The folder's name, of a Windows path too, stands in until Codex names the thread.
+      const title =
+        found.title || command.projectPath.split(/[\\/]/).filter(Boolean).at(-1) || 'Codex';
+      const made = store.create(
+        `${command.requestId}:${thread}`,
+        title,
+        command.projectPath,
+        device,
+        false,
+        !found.title,
+        'codex',
+      );
+      const session = store.bindCodexThread(made.id, thread);
+      broadcast({ type: 'session.updated', session });
+      ids.unshift(session.id);
+    }
+    if (!ids.length) throw new DomainError('not_found', phrase('service:codexRun.importNone'));
+    announceProjects();
+    return ids[0]!;
+  }
+  // A Codex session's terminal (codex-session-terminal.ts): the session's thread in the official Codex TUI, its turns
+  // recorded as the session's events as they happen.
+  async function openCodexTerminal(
+    peer: Peer,
+    command: CommandOf<'terminal.open'>,
+    session: Session,
+    device: string,
+    ssh: Parameters<typeof sessionSsh>[2],
+  ) {
+    room();
+    const id = randomUUID();
+    const current: Terminal = {
+      id,
+      sessionId: command.sessionId,
+      owner: peer,
+      device,
+      continued: {
+        follow: new TerminalFollow(
+          command.sessionId,
+          () => {},
+          async () => [],
+        ),
+        stops: [],
+        settingsPath: '',
+        hooksPath: '',
+        statusPath: '',
+        offset: 0,
+        heard: Promise.resolve(),
+        activity: 'idle',
+        childWaits: new Set(),
+        at: new Date().toISOString(),
+        connectionId: peer.id,
+        holder: peerName(peer),
+      },
+    };
+    terminals.set(current.sessionId, current);
+    const activity = (step: TerminalActivity) => {
+      if (terminals.get(current.sessionId) !== current || current.continued.activity === step)
+        return;
+      current.continued.activity = step;
+      if (step === 'working') limits.begun(current.sessionId);
+      record(current.sessionId, current.id, {
+        type: 'run.status',
+        status: 'running',
+        surface: 'terminal',
+        activity: step,
+        connectionId: current.continued.connectionId,
+        holder: current.continued.holder,
+      });
+    };
+    try {
+      if (closing || peer.socket.readyState !== WebSocket.OPEN)
+        throw new Error('Connection closed');
+      const said = store.promptValues(session.id);
+      const memory = store.memoryOf(session);
+      const own = device !== serverDevice.id;
+      const mcp = sessionMcpInjection(device, session.id, session.projectPath);
+      const codex = codexNow('terminal');
+      const reach = sessionSsh(store.directory, session.id, ssh, session.device?.id);
+      current.codex = await CodexSessionTerminal.open({
+        codex,
+        cwd: nativeDirectory(store.directory, nativeRoot(session.id)),
+        ...(session.codexThread ? { thread: session.codexThread } : {}),
+        permissionMode: session.permissionMode,
+        instructions: codexInstructions(
+          said.projectPath,
+          session.id,
+          own ? said.execution : undefined,
+          codex.help,
+          mcp?.deviceKey
+            ? {
+                deviceKey: mcp.deviceKey,
+                deviceName: spokenOf(seats.get(device)?.place ?? session.device),
+              }
+            : undefined,
+          memory?.shared,
+        ),
+        ...(mcp ? { mcp: codexMcpConfig(mcp.servers) } : {}),
+        ...(session.model ? { model: session.model } : {}),
+        execution: own,
+        projectPath: said.projectPath,
+        ssh: reach,
+        cols: command.cols,
+        rows: command.rows,
+        emit: (payload) => terminalEvent(current, payload),
+        bindThread: (thread) =>
+          broadcast({
+            type: 'session.updated',
+            session: store.bindCodexThread(current.sessionId, thread),
+          }),
+        usage: (request) => usage.record(current.sessionId, request),
+        activity: (working) => activity(working ? 'working' : 'idle'),
+        screen: {
+          detached: () => {
+            if (current.owner)
+              send(current.owner, {
+                type: 'terminal.detached',
+                sessionId: current.sessionId,
+                terminalId: current.id,
+                reason: 'stalled',
+              });
+            detachTerminal(current);
+          },
+        },
+        data: (data, bytes) =>
+          current.owner &&
+          send(current.owner, {
+            type: 'terminal.data',
+            sessionId: current.sessionId,
+            terminalId: current.id,
+            data,
+            bytes,
+          }),
+        exited: (exitCode) => {
+          if (terminals.get(current.sessionId) !== current) return;
+          clearTimeout(current.idle);
+          const thread = current.codex?.thread;
+          if (thread)
+            record(current.sessionId, current.id, {
+              type: 'native.context',
+              nativeSessionId: thread,
+              persisted: true,
+              updatedAt: new Date().toISOString(),
+            });
+          record(
+            current.sessionId,
+            current.id,
+            { type: 'run.status', status: 'completed', surface: 'terminal', connectionId: peer.id },
+            { quiet: true },
+          );
+          updated(current.sessionId);
+          if (current.owner)
+            send(current.owner, {
+              type: 'terminal.closed',
+              sessionId: current.sessionId,
+              terminalId: current.id,
+              exitCode,
+              ...(current.closedBy && current.closedBy !== current.owner
+                ? { by: actor(current.closedBy) }
+                : {}),
+            });
+          terminals.delete(current.sessionId);
+          limits.begun(current.sessionId);
+          if (compactions.settings.enabled) armCompaction(current.sessionId);
+          queues.pause(current.sessionId);
+          announceProjects();
+        },
+      });
+      current.process = current.codex.process;
+      record(
+        command.sessionId,
+        current.id,
+        {
+          type: 'run.status',
+          status: 'running',
+          surface: 'terminal',
+          activity: 'idle',
+          connectionId: peer.id,
+          holder: peerName(peer),
+        },
+        { quiet: true },
+      );
+      updated(command.sessionId);
+      send(peer, { type: 'terminal.opened', sessionId: command.sessionId, terminalId: current.id });
+    } catch {
+      await current.codex?.close();
+      if (terminals.get(current.sessionId) === current) {
+        terminals.delete(current.sessionId);
+        if (compactions.settings.enabled) armCompaction(current.sessionId);
+        advanceQueue(current.sessionId);
+      }
+      throw new DomainError('terminal_failed', phrase('service:terminal.startFailed'));
+    }
+  }
   // Another look at a terminal that keeps running. The connection that showed it is told it no longer does.
   async function attachTerminal(
     peer: Peer,
@@ -1837,6 +2225,7 @@ export function createProxyServer(options: ServerOptions) {
   // says so itself (see `programStatus`), or as a key that interrupts it implies; it holds when no hook came since. A
   // turn the user stops runs no hook, so its end is known only this way.
   function heardTerminal(terminal: Terminal, ended = false, told?: TerminalActivity) {
+    if (terminal.codex) return Promise.resolve();
     const { continued } = terminal;
     const task = continued.heard
       .then(async () => {
@@ -2047,6 +2436,7 @@ export function createProxyServer(options: ServerOptions) {
   // interrupts it, typed while the CLI works, with no hook after it in a while, is taken for the end of the turn:
   // Esc and Ctrl+C, as they arrive plain or in the kitty keyboard protocol.
   function interruptingTerminal(terminal: Terminal, data: string) {
+    if (terminal.codex) return;
     const { continued } = terminal;
     if (continued.activity !== 'working' || !INTERRUPTS.has(data)) return;
     const { offset } = continued;
@@ -2129,8 +2519,21 @@ export function createProxyServer(options: ServerOptions) {
     let id: string = randomUUID();
     let resumable = false;
     mutations.set(command.sessionId, 'session');
+    let codexThread: string | undefined;
     try {
-      if (options.claude && store.hasNativeContext(command.sessionId)) {
+      // A Codex session is copied with its thread: whole, or up to the turn of the message; a thread that cannot
+      // be found at that message leaves the copy to start a thread of its own.
+      if (agentOf(session) === 'codex') {
+        if (codexSessions && session.codexThread) {
+          codexThread = await forkCodexThread(
+            codexNow(),
+            nativeDirectory(store.directory, nativeRoot(command.sessionId)),
+            session.codexThread,
+            command.beforeMessageId,
+          );
+          resumable = !!codexThread;
+        }
+      } else if (options.claude && store.hasNativeContext(command.sessionId)) {
         const dir = nativeDirectory(store.directory, nativeRoot(command.sessionId));
         if (!command.beforeMessageId) {
           id = (await forkSession(command.sessionId, { dir, title })).sessionId;
@@ -2161,6 +2564,7 @@ export function createProxyServer(options: ServerOptions) {
         resumable,
         place,
         before,
+        codexThread,
       );
       // A copy has the terminal's turns so far, not the terminal: they end there, as they will once the terminal does.
       const held = session.activeRun;
@@ -2275,6 +2679,12 @@ export function createProxyServer(options: ServerOptions) {
       throw new DomainError('native_busy', phrase('service:run.statusReading'));
     const device = origin === 'idle' ? session.device!.id : target(peer, session);
     room();
+    if (
+      agentOf(session) === 'codex' &&
+      [...runs.keys()].filter((id) => agentOf(store.get(id).session) === 'codex').length >=
+        codexLimit
+    )
+      throw new DomainError('capacity', phrase('service:capacity', { count: codexLimit }));
     peer?.subscriptions.add(command.sessionId);
     const run: Run = {
       id: randomUUID(),
@@ -2443,15 +2853,18 @@ export function createProxyServer(options: ServerOptions) {
     }
     switch (command.type) {
       case 'server.session.create': {
+        const agent = agentAvailable(command.agent);
         const session = store.createOnServer(
           command.requestId,
           command.title,
           serverDevice,
           command.autoTitle,
+          agent,
         );
         peer.subscriptions.clear();
         peer.subscriptions.add(session.id);
         broadcast({ type: 'session.updated', session });
+        if (agent === 'codex') offerCodex(session.id, command.requestId);
         announce();
         return session.id;
       }
@@ -2581,6 +2994,45 @@ export function createProxyServer(options: ServerOptions) {
           requestId: command.requestId,
           ...(await versions.state()),
         });
+        return undefined;
+      }
+      case 'codex.versions.get':
+      case 'codex.versions.install':
+      case 'codex.versions.remove':
+      case 'codex.versions.use': {
+        if (!codexVersions)
+          throw new DomainError('agent_unavailable', phrase('service:codexVersions.disabled'));
+        if (command.type === 'codex.versions.get' && command.check) void codexVersions.check();
+        if (command.type === 'codex.versions.install') void codexVersions.install(command.version);
+        if (command.type === 'codex.versions.remove') await codexVersions.remove();
+        if (command.type === 'codex.versions.use') codexVersions.use(command.uses);
+        send(peer, {
+          type: 'codex.versions',
+          requestId: command.requestId,
+          ...(await codexVersions.state()),
+        });
+        return undefined;
+      }
+      case 'codex.import':
+        return await importCodex(peer, command);
+      case 'codex.account.read': {
+        if (!codexSessions)
+          throw new DomainError('agent_unavailable', phrase('service:codexVersions.disabled'));
+        let account: CodexAccount;
+        try {
+          account = await readCodexAccount(
+            codexNow(),
+            nativeDirectory(store.directory, 'codex-status'),
+          );
+        } catch (error) {
+          account = {
+            signedIn: false,
+            detail: phrase('service:codexRun.accountFailed', {
+              detail: error instanceof Error ? error.message.slice(0, 300) : String(error),
+            }),
+          };
+        }
+        send(peer, { type: 'codex.account', requestId: command.requestId, ...account });
         return undefined;
       }
       case 'service.update.check':
@@ -2750,6 +3202,7 @@ export function createProxyServer(options: ServerOptions) {
         return command.sessionId;
       case 'session.create': {
         const device = destination(peer, command);
+        const agent = agentAvailable(command.agent);
         const session = store.create(
           command.requestId,
           command.title,
@@ -2757,15 +3210,19 @@ export function createProxyServer(options: ServerOptions) {
           device,
           command.plain && device === peer.device,
           command.autoTitle,
+          agent,
         );
         peer.subscriptions.clear();
         peer.subscriptions.add(session.id);
         broadcast({ type: 'session.updated', session });
         // A new session offers the account's models from the start, as Claude Code last gave them in any session;
         // its first run reads them again. Without them a client that has seen no other session, such as ccdt serving
-        // ACP, could offer only the default.
-        const known = store.latestCapabilities();
-        if (known) record(session.id, command.requestId, known);
+        // ACP, could offer only the default. A Codex session offers Codex's.
+        if (agent === 'codex') offerCodex(session.id, command.requestId);
+        else {
+          const known = store.latestCapabilities();
+          if (known) record(session.id, command.requestId, known);
+        }
         announceProjects();
         return session.id;
       }
@@ -2901,17 +3358,32 @@ export function createProxyServer(options: ServerOptions) {
     )
       throw new DomainError('native_busy', phrase('service:session.inCcdt'));
     switch (command.type) {
-      case 'session.configure':
+      case 'session.configure': {
+        // Another agent first: the mode, model and effort are then the new agent's.
+        const agent = command.agent && agentAvailable(command.agent);
+        if (agent && agent !== agentOf(session)) {
+          store.setAgent(command.sessionId, agent);
+          if (agent === 'codex') offerCodex(command.sessionId, command.requestId);
+          else {
+            const known = store.latestCapabilities();
+            if (known) record(command.sessionId, command.requestId, known);
+          }
+        }
+        const permissionMode =
+          (agent ?? agentOf(session)) === 'codex'
+            ? codexModeOf(command.permissionMode)
+            : command.permissionMode;
         broadcast({
           type: 'session.updated',
           session: store.configure(
             command.sessionId,
-            command.permissionMode,
-            command.model,
-            command.effort,
+            permissionMode,
+            agent && agent !== agentOf(session) ? undefined : command.model,
+            agent && agent !== agentOf(session) ? undefined : command.effort,
           ),
         });
         break;
+      }
       case 'session.move': {
         const device = destination(peer, command);
         if (session.activeRun && session.device?.id !== device.id)
@@ -2968,6 +3440,7 @@ export function createProxyServer(options: ServerOptions) {
         protocolVersion: PROTOCOL_VERSION,
         connectionId: peer.id,
         adapter,
+        ...(agents && { agents: [...agents] }),
         model: options.claude?.model,
         version,
         sessions: store.list(),
@@ -3027,6 +3500,7 @@ export function createProxyServer(options: ServerOptions) {
       connectionId: peer.id,
       adapter,
       ...(codex && { codex: 2 as const, codexTerminal: true as const }),
+      ...(agents && { agents: [...agents] }),
       model: options.claude?.model,
       version,
       update: updates?.state,

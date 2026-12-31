@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from '
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  agentOf,
   continues,
   deviceHost,
   isFragment,
@@ -27,6 +28,7 @@ import type { DeviceName } from './device-names.ts';
 import { phrase } from '@cc-desk-tunnel/i18n';
 import { DomainError, said } from './errors.ts';
 import type {
+  Agent,
   Device,
   DevicePlatform,
   DeviceShell,
@@ -863,18 +865,20 @@ export class SessionStore {
     );
   }
   hasNativeContext(sessionId: string) {
+    const { session } = this.get(sessionId);
+    if (agentOf(session) === 'codex') return !!session.codexThread;
     return !!this.database
       .prepare(
         "SELECT 1 FROM events WHERE session_id = ? AND json_extract(data, '$.payload.type') = 'native.session' LIMIT 1",
       )
       .get(sessionId);
   }
-  // What Claude Code last said the account offers, in whichever session it said it: the newest such event, found
-  // from the end.
+  // What Claude Code last said the account offers, in whichever of its sessions it said it: the newest such event,
+  // found from the end. A Codex session's are Codex's (`agentOf`).
   latestCapabilities() {
     const row = this.database
       .prepare(
-        "SELECT data FROM events WHERE json_extract(data, '$.payload.type') = 'native.capabilities' ORDER BY rowid DESC LIMIT 1",
+        "SELECT data FROM events WHERE json_extract(data, '$.payload.type') = 'native.capabilities' AND session_id NOT IN (SELECT id FROM sessions WHERE json_extract(metadata, '$.agent') = 'codex') ORDER BY rowid DESC LIMIT 1",
       )
       .get();
     const payload = row ? (JSON.parse(String(row.data)) as SessionEvent).payload : undefined;
@@ -967,6 +971,7 @@ export class SessionStore {
     device: Device,
     plain = false,
     autoTitle = false,
+    agent: Agent = 'claude',
   ): Session {
     const row = this.database
       .prepare('SELECT metadata FROM sessions WHERE create_request_id = ?')
@@ -975,7 +980,8 @@ export class SessionStore {
       const session = sessionSchema.parse(JSON.parse(String(row.metadata)));
       if (
         ((!session.autoTitle || !autoTitle) && session.title !== title) ||
-        session.projectPath !== projectPath
+        session.projectPath !== projectPath ||
+        agentOf(session) !== agent
       )
         throw new DomainError('request_conflict', phrase('service:request.conflict'));
       return session;
@@ -988,7 +994,9 @@ export class SessionStore {
       projectPath,
       device,
       nativeRoot: this.rootFor(device, projectPath),
-      permissionMode: 'auto',
+      // Codex has no counterpart of auto mode: its sessions ask before what it does (see codex-run.ts).
+      permissionMode: agent === 'codex' ? 'default' : 'auto',
+      ...(agent === 'codex' ? { agent } : {}),
       model: null,
       effort: null,
       createdAt: now,
@@ -1003,12 +1011,18 @@ export class SessionStore {
   }
 
   // A plain session on this server has one directory that is both its project and its native root.
-  createOnServer(requestId: string, title: string, device: Device, autoTitle = false): Session {
+  createOnServer(
+    requestId: string,
+    title: string,
+    device: Device,
+    autoTitle = false,
+    agent: Agent = 'claude',
+  ): Session {
     const existing = this.created(requestId);
     if (existing) {
       if (existing.device?.id !== device.id)
         throw new DomainError('request_conflict', phrase('service:request.conflict'));
-      return this.create(requestId, title, existing.projectPath, device, true, autoTitle);
+      return this.create(requestId, title, existing.projectPath, device, true, autoTitle, agent);
     }
     const root = randomUUID();
     const projectPath = join(this.directory, 'native', root);
@@ -1017,7 +1031,7 @@ export class SessionStore {
       this.database
         .prepare('INSERT INTO native_roots VALUES (?, ?, ?)')
         .run(device.id, pathKey(projectPath), root);
-      const session = this.create(requestId, title, projectPath, device, true, autoTitle);
+      const session = this.create(requestId, title, projectPath, device, true, autoTitle, agent);
       this.database.exec('COMMIT');
       return session;
     } catch (error) {
@@ -1052,6 +1066,7 @@ export class SessionStore {
     native: boolean,
     place: { device: Device; projectPath?: string },
     beforeSequence?: number,
+    codexThread?: string,
   ): Session {
     const { session: source } = this.get(sourceId);
     const now = new Date().toISOString();
@@ -1070,6 +1085,8 @@ export class SessionStore {
       nativeRoot: native
         ? (source.nativeRoot ?? source.id)
         : this.rootFor(place.device, place.projectPath ?? source.projectPath),
+      // A Codex session's copy goes on in the copy of its thread, or starts one of its own (`codexThread`).
+      codexThread: agentOf(source) === 'codex' && native ? codexThread : undefined,
       createdAt: now,
       updatedAt: now,
       activeRun: null,
@@ -1647,6 +1664,41 @@ export class SessionStore {
     this.database.prepare('UPDATE sessions SET metadata = ? WHERE id = ?').run(record, session.id);
     const entry = this.known.get(session.id);
     if (entry) entry.record = record;
+  }
+  // The Codex thread a session's first run started, which its later runs take up.
+  // The session that has taken up a Codex thread, if one has (see `codex.import`).
+  withCodexThread(thread: string) {
+    return this.list().find((session) => session.codexThread === thread);
+  }
+  bindCodexThread(sessionId: string, thread: string) {
+    const { session } = this.get(sessionId);
+    if (session.codexThread === thread) return session;
+    session.codexThread = thread;
+    this.save(session);
+    return session;
+  }
+  // Another agent for a session that has not started: nothing has been sent in it, so nothing holds its context.
+  setAgent(sessionId: string, agent: Agent) {
+    const { session } = this.get(sessionId);
+    if (agentOf(session) === agent) return session;
+    if (session.activeRun || this.userMessages(sessionId) || session.codexThread)
+      throw new DomainError('agent_fixed', phrase('service:codexRun.agentFixed'));
+    if (agent === 'codex') session.agent = agent;
+    else delete session.agent;
+    session.permissionMode = agent === 'codex' ? 'default' : 'auto';
+    delete session.modeBeforePlan;
+    session.model = null;
+    session.effort = null;
+    session.updatedAt = new Date().toISOString();
+    this.save(session);
+    return session;
+  }
+  private userMessages(sessionId: string) {
+    return !!this.database
+      .prepare(
+        "SELECT 1 FROM events WHERE session_id = ? AND json_extract(data, '$.payload.type') = 'message.user' LIMIT 1",
+      )
+      .get(sessionId);
   }
   close() {
     this.database.close();

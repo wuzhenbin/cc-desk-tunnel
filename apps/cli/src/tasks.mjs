@@ -1,9 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { tasksOf } from '@cc-desk-tunnel/protocol';
-import { EXIT, Follow, exitOf, findSession, follow, said, subscribe, takenUp } from './agent.mjs';
+import {
+  EXIT,
+  Follow,
+  exitOf,
+  findSession,
+  follow,
+  importedCodex,
+  said,
+  subscribe,
+  takenUp,
+} from './agent.mjs';
 import { clock, t } from './i18n.mjs';
-import { configureSession } from './permissions.mjs';
+import { agentOption, configureSession } from './permissions.mjs';
 
 // The commands of ccdt for programs and other agents: `ccdt -p` as `claude -p` is written, and the commands that
 // follow a session afterwards. `context` brings what main.mjs knows: how to sign in, and how to make sure this
@@ -205,9 +215,26 @@ export async function printTask(context, values, prompt) {
   let service = await context.connect();
   const all = [...service.sessions.values()];
   let session;
-  if (values.session) session = findSession(all, values.session);
-  else if (values.continue) {
-    session = context.newest(all.filter((other) => context.mine(other)))[0];
+  // With --agent, -c continues the latest session of that agent, and a new session is made with it.
+  const agent = agentOption(values);
+  // A Codex session not yet the service's is one the Codex channel of old kept here: it is taken in first.
+  const old = (thread) =>
+    agent === 'codex' ? importedCodex(service, context.here, thread) : undefined;
+  if (values.session) {
+    try {
+      session = findSession(all, values.session);
+    } catch (error) {
+      session = await old(values.session);
+      if (!session) throw error;
+    }
+  } else if (values.continue) {
+    session =
+      context.newest(
+        all.filter(
+          (other) =>
+            context.mine(other) && (!values.agent || (other.agent ?? 'claude') === values.agent),
+        ),
+      )[0] ?? (await old());
     if (!session) throw said(t('cli:task.noSession'));
   } else {
     const response = await service.request({
@@ -216,6 +243,7 @@ export async function printTask(context, values, prompt) {
       // Without --title the start of the task stands in until Claude Code gives the session a title.
       ...(values.title === undefined && { autoTitle: true }),
       projectPath: context.here,
+      ...(agent && { agent }),
     });
     session = service.sessions.get(response.sessionId) ?? {
       id: response.sessionId,

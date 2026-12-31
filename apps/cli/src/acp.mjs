@@ -20,20 +20,26 @@ export const ACP_VERSION = 1;
 
 // The permission modes of a session, as an ACP client offers them to choose from.
 const MODES = ['auto', 'default', 'acceptEdits', 'plan', 'bypassPermissions'];
-const modeList = () =>
-  MODES.map((id) => ({
+// Codex has three of them (see `codexModes`).
+const CODEX_MODES = ['default', 'acceptEdits', 'bypassPermissions'];
+const modesOf = (agent) => (agent === 'codex' ? CODEX_MODES : MODES);
+const modeList = (agent) =>
+  modesOf(agent).map((id) => ({
     id,
     name: t(`cli:acp.mode.${id}.name`),
     description: t(`cli:acp.mode.${id}.detail`),
   }));
-const modes = (current) => ({ currentModeId: current ?? 'auto', availableModes: modeList() });
+const modes = (current, agent) => ({
+  currentModeId: current ?? (agent === 'codex' ? 'default' : 'auto'),
+  availableModes: modeList(agent),
+});
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const DEFAULT = 'default';
 
 // What a client offers to choose for a session (ACP's session config options), most used first: the model, how hard
 // it reasons, and the permission mode. `models` is the account's list as Claude Code last gave it, or empty while
 // none has been read; the model chosen is then the only one offered. The choices are the desktop client's.
-export function sessionOptions({ mode, model, effort }, models = []) {
+export function sessionOptions({ mode, model, effort, agent }, models = []) {
   const current =
     models.find((row) => row.value === (model ?? DEFAULT)) ??
     (model ? models.find((row) => row.resolvedModel === model) : undefined);
@@ -80,8 +86,12 @@ export function sessionOptions({ mode, model, effort }, models = []) {
       name: t('cli:acp.mode.title'),
       category: 'mode',
       type: 'select',
-      currentValue: mode ?? 'auto',
-      options: modeList().map(({ id, name, description }) => ({ value: id, name, description })),
+      currentValue: mode ?? (agent === 'codex' ? 'default' : 'auto'),
+      options: modeList(agent).map(({ id, name, description }) => ({
+        value: id,
+        name,
+        description,
+      })),
     },
   ];
 }
@@ -461,7 +471,10 @@ export async function serveAcp(context, { input = process.stdin, output = proces
   // What Claude Code last said it offers in any session served, for those that have no reading of their own: the
   // account's models, and the commands.
   let capabilities;
-  const models = () => capabilities?.models ?? [];
+  // A Codex session's models are Codex's, which only its own events tell; Claude Code's are those any of its told.
+  const models = (served) =>
+    (served?.capabilities ?? (served && agentOf(served) === 'codex' ? undefined : capabilities))
+      ?.models ?? [];
   let canElicitForm = false;
   let canNotice = false;
   let canCompaction = false;
@@ -616,6 +629,7 @@ export async function serveAcp(context, { input = process.stdin, output = proces
   }
   // The session as its own connection last said it: there the quota a turn ran out of is said before that turn fails.
   const stateOf = (entry) => entry.link.sessions.get(entry.id) ?? { id: entry.id };
+  const agentOf = (entry) => stateOf(entry).agent ?? context.agent ?? 'claude';
 
   // What the service says of a session, passed on as ACP updates.
   function route(served, message) {
@@ -668,7 +682,7 @@ export async function serveAcp(context, { input = process.stdin, output = proces
     if ('effort' in session) served.effort = session.effort ?? null;
     if (JSON.stringify([served.mode, served.model, served.effort]) !== before) offered(served);
   }
-  const options = (served) => sessionOptions(served, models());
+  const options = (served) => sessionOptions({ ...served, agent: agentOf(served) }, models(served));
   function offered(served) {
     if (served.open)
       notify(served, { sessionUpdate: 'config_option_update', configOptions: options(served) });
@@ -773,9 +787,10 @@ export async function serveAcp(context, { input = process.stdin, output = proces
         break;
       }
       case 'native.capabilities': {
-        const before = JSON.stringify(models());
-        served.capabilities = capabilities = payload;
-        if (JSON.stringify(models()) !== before) offered(served);
+        const before = JSON.stringify(models(served));
+        served.capabilities = payload;
+        if (agentOf(served) !== 'codex') capabilities = payload;
+        if (JSON.stringify(models(served)) !== before) offered(served);
         offerCommands(served);
         break;
       }
@@ -1036,7 +1051,7 @@ export async function serveAcp(context, { input = process.stdin, output = proces
       }
       if (entry.link.adapter === 'claude-code') void costed(entry);
     });
-    return { modes: modes(entry.mode), configOptions: options(entry) };
+    return { modes: modes(entry.mode, agentOf(entry)), configOptions: options(entry) };
   }
 
   const methods = {
@@ -1053,7 +1068,11 @@ export async function serveAcp(context, { input = process.stdin, output = proces
           sessionCapabilities: { close: {}, list: {}, resume: {} },
         },
         authMethods: [],
-        agentInfo: { name: 'ccdt', title: 'CC Desk Tunnel', version: context.version },
+        agentInfo: {
+          name: 'ccdt',
+          title: context.agent === 'codex' ? 'CC Desk Tunnel (Codex)' : 'CC Desk Tunnel',
+          version: context.version,
+        },
       };
     },
     async 'session/new'({ cwd, mcpServers }, after) {
@@ -1066,6 +1085,8 @@ export async function serveAcp(context, { input = process.stdin, output = proces
           // The folder's name stands in until Claude Code gives the session a title.
           autoTitle: true,
           projectPath: cwd,
+          // `ccdt acp --agent codex` serves Codex sessions.
+          ...(context.agent && { agent: context.agent }),
         });
         const session = link.sessions.get(sessionId) ?? { id: sessionId };
         title = session.title;
@@ -1080,7 +1101,7 @@ export async function serveAcp(context, { input = process.stdin, output = proces
       // gave them in any session; where that gives no models they are read once, for the first session, as the desktop
       // client reads them. A run gives them again; a service that cannot read them now leaves the model chosen alone.
       await read(entry, (event, live) => translate(entry, event, live)).catch(() => {});
-      if (!models().length)
+      if (!models(entry).length)
         await Promise.race([
           entry.link.request({ type: 'session.status', sessionId: entry.id }).catch(() => {}),
           later(15000),
@@ -1088,7 +1109,7 @@ export async function serveAcp(context, { input = process.stdin, output = proces
       after(() => opened(entry));
       return {
         sessionId: entry.id,
-        modes: modes(entry.mode),
+        modes: modes(entry.mode, agentOf(entry)),
         configOptions: options(entry),
       };
     },
@@ -1101,10 +1122,11 @@ export async function serveAcp(context, { input = process.stdin, output = proces
       if (cursor != null) throw invalid(t('cli:acp.badCursor'));
       const made = await connected();
       const local = [...made.sessions.values()].filter(
-        ({ device, projectPath }) =>
+        ({ device, projectPath, agent }) =>
           (!device || device.id === made.deviceId) &&
           isAbsolute(projectPath) &&
-          (cwd == null || sameDirectory(projectPath, cwd)),
+          (cwd == null || sameDirectory(projectPath, cwd)) &&
+          (!context.agent || agent === context.agent),
       );
       return {
         sessions: local
@@ -1124,9 +1146,10 @@ export async function serveAcp(context, { input = process.stdin, output = proces
       return {};
     },
     async 'session/set_mode'({ sessionId, modeId }) {
-      if (!MODES.includes(modeId))
+      const entry = served(sessionId);
+      if (!modesOf(agentOf(entry)).includes(modeId))
         throw invalid(t('cli:acp.noValue', { option: t('cli:acp.mode.title'), value: modeId }));
-      await configure(served(sessionId), { mode: modeId });
+      await configure(entry, { mode: modeId });
       return {};
     },
     // A model chosen starts at its own default effort, as in the desktop client.

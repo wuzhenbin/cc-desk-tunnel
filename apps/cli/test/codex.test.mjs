@@ -571,3 +571,47 @@ test('large TUI history and binary executor messages remain separate', () => {
   assert.deepEqual(received.get('executor'), [binary, true]);
   assert.deepEqual(received.get('rpc'), [history, false]);
 });
+
+test('codexdt works on the service’s Codex sessions where it has them, as the ccdt commands they are', async () => {
+  const { parseCodex: parse, sessionArgs, throughSessions } = await import('../src/codex.mjs');
+  const withCodex = { agents: ['claude', 'codex'] };
+  assert.equal(throughSessions(parse([]), withCodex), true);
+  assert.equal(throughSessions(parse([]), { agents: ['claude'] }), false);
+  assert.equal(throughSessions(parse([]), {}), false);
+  for (const old of [['--line'], ['--native'], ['--legacy'], ['-i', 'a.png']])
+    assert.equal(throughSessions(parse(old), withCodex), false, old.join(' '));
+  assert.deepEqual(sessionArgs(parse([])), ['new', '--agent', 'codex', '--yolo']);
+  assert.deepEqual(sessionArgs(parse(['-c', '--no-yolo'])), [
+    '--agent',
+    'codex',
+    '--permission-mode',
+    'default',
+  ]);
+  assert.deepEqual(sessionArgs(parse(['fix', 'it', '-m', 'gpt-x'])), [
+    'new',
+    '--agent',
+    'codex',
+    '--yolo',
+    '--model',
+    'gpt-x',
+    '--message',
+    'fix it',
+  ]);
+  assert.deepEqual(sessionArgs(parse(['-r', 'ab12', '--server', 'mac'])), [
+    'open',
+    'ab12',
+    '--agent',
+    'codex',
+    '--server',
+    'mac',
+    '--yolo',
+  ]);
+  assert.deepEqual(sessionArgs(parse(['-p', 'run', 'tests', '-c'])), [
+    '-p',
+    '-c',
+    '--agent',
+    'codex',
+    '--yolo',
+    'run tests',
+  ]);
+});

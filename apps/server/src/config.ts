@@ -35,6 +35,9 @@ export function environmentConfig(env: NodeJS.ProcessEnv, defaultDataDir: string
   const maxRuns = env.PROXY_MAX_RUNS ? Number(env.PROXY_MAX_RUNS) : undefined;
   if (maxRuns !== undefined && (!Number.isInteger(maxRuns) || maxRuns < 1))
     throw new Error('Invalid PROXY_MAX_RUNS');
+  const codexMaxRuns = env.PROXY_CODEX_MAX_RUNS ? Number(env.PROXY_CODEX_MAX_RUNS) : undefined;
+  if (codexMaxRuns !== undefined && (!Number.isInteger(codexMaxRuns) || codexMaxRuns < 1))
+    throw new Error('Invalid PROXY_CODEX_MAX_RUNS');
   const grace = env.PROXY_GRACE_SECONDS ? Number(env.PROXY_GRACE_SECONDS) : undefined;
   if (grace !== undefined && (!Number.isInteger(grace) || grace < 0 || grace > 3600))
     throw new Error('Invalid PROXY_GRACE_SECONDS');
@@ -54,6 +57,7 @@ export function environmentConfig(env: NodeJS.ProcessEnv, defaultDataDir: string
         : undefined,
     tunnel: native ? {} : undefined,
     ...(native && env.PROXY_CODEX_PATH ? { codexPath: env.PROXY_CODEX_PATH } : {}),
+    ...(codexMaxRuns ? { codexMaxRuns } : {}),
     maxRuns,
     graceMs: grace === undefined ? undefined : grace * 1000,
     allowedOrigins: env.PROXY_ORIGINS?.split(','),

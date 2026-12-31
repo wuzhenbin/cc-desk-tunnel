@@ -226,6 +226,22 @@ export type Resources = {
       copy: '复制 token';
       close: '关闭';
     };
+    codex: {
+      title: 'Codex 账号';
+      refresh: '重新读取 Codex 账号';
+      reading: '正在读取 Codex 账号…';
+      state: '登录账号';
+      signedIn: '已登录';
+      signedOut: '未登录';
+      signInHint: '以运行服务的用户执行 codex login';
+      plan: '套餐';
+      version: '服务端的 Codex CLI';
+      window: '额度';
+      minutes_other: '{{count}} 分钟额度';
+      hours_other: '{{count}} 小时额度';
+      days_other: '{{count}} 天额度';
+      reached: 'Codex 额度已用完，Codex 会话要等额度重置。';
+    };
   };
   browser: {
     title: '浏览器';
@@ -471,8 +487,8 @@ export type Resources = {
   };
   cli: {
     help: {
-      main: 'ccdt：在自己的终端里使用 CC Desk Tunnel 服务端上的原版 Claude Code，与图形客户端共用会话。\n\n用法：\n  ccdt                   接着当前目录这个项目最近的会话；没有就新建\n  ccdt -r                从当前项目的会话里选一个打开（加 --all 从全部会话里选）\n  ccdt new [标题]        在当前目录新建会话\n  ccdt sessions [--all]  列出当前项目的会话；--all 列出全部；--json 输出 JSON\n  ccdt online            不开终端，让这台电脑保持在线，Claude 可以在这里执行命令、留后台服务；\n                         断线自动重连，Ctrl+C 结束。无图形界面的服务器上可放到后台运行\n  ccdt forward           端口转发：列出；add <端口> <地址> [名称] 添加，remove 删除，on|off 开关；\n                         添加和打开须在终端里确认\n  ccdt mcp               本机 MCP：list 列出，get 查看，add|add-json 添加，remove 删除，enable|disable 开关；\n                         写法同 claude mcp，修改后即时生效\n  ccdt memory            当前项目的记忆：单独一份还是和哪些项目共用；--json 输出 JSON。\n                         link <项目> 关联到另一个项目的记忆，unlink 取消关联，\n                         use <项目|default> --session <会话> 让一个会话用别的项目的记忆\n  ccdt devices           你的各台电脑：名字、主机名、是否在线、Claude 连接用的主机名；--json 输出 JSON。\n                         rename <电脑> <名字> 起名，rename <电脑> 不写名字时恢复为主机名\n  ccdt usage [--here]    订阅额度与调用统计；--here 只统计这台电脑\n  ccdt account           Claude 账号：当前用订阅还是 API key；api-key 添加或更换 API key，\n                         api-key remove 删除，use subscription|api-key 切换；--json 输出 JSON\n  ccdt config            查看和修改设置：在终端里用方向键逐项选择\n  ccdt config 名称 [值]  查看或修改一项，供脚本使用；值写 default 恢复默认\n  ccdt server            已登录的服务端：选一个作为默认连接的，或登录新的\n  ccdt login [wss 地址]  登录服务端；不写地址时从图形客户端保存的里选。--fingerprint 证书指纹，\n                         --token-stdin 从标准输入读凭据，--no-save 不保存\n  ccdt logout            退出一个服务端（登录了几个时先选），其他的不受影响\n  ccdt open <会话 ID>    按 ID 打开（ID 可只写开头几位），供脚本使用\n  ccdt upgrade [--yes]   升级服务端（升级前会问；--yes 不问），再把 ccdt 换成与服务端相同的版本；\n                         有会话正在运行时会说明，可以选择强行升级（--force 不问）\n  ccdt upgrade --check   只检查有没有新版本\n  ccdt --version         版本，须与服务端相同\n\n供程序和其他 agent 使用（写法同 claude -p；详见 ccdt help agents）：\n  ccdt -p "任务"         在当前目录的项目里新建会话、发出任务，这一轮结束后输出 Claude 的回复\n                         -c 接最近的会话，-r <会话> 接指定的会话，--bg 发出后立即返回，\n                         --queue 排进队列，等前面的做完再作为新的一轮发出\n  ccdt status <会话>     在做什么、在等什么、任务清单做到哪\n  ccdt tell <会话> "…"   追加指示，运行中就加进这一轮。可通过管道传入内容，加 --queue 改为排队\n  ccdt wait <会话>       等到这一轮结束，或 Claude 等人批准、回答\n  ccdt approve|deny <会话>  批准或拒绝 Claude 等待的请求，再等到它下次停下；ccdt answer <会话> "答案" 回答提问\n  ccdt logs <会话>       最近的对话和工具调用\n  ccdt stop <会话>       停止正在进行的这一轮；会话开在 ccdt 终端里时关闭终端\n  ccdt mute|unmute <会话>  免打扰：各窗口不提醒、插件不推送这个会话；unmute 恢复\n  ccdt acp               作为 ACP（Agent Client Protocol）agent 运行，供 Zed、JetBrains、acpx 等接入\n\n选项：\n  -s                     先选服务端，再做后面的事，如 ccdt -s -r\n  --server <名称>        直接指定服务端：图形客户端里的连接名、主机名或地址，写出能区分的一段即可\n  --compose              本次一开始就打开本地输入框；一直如此：ccdt config ccdt.composeOpen on\n  --no-compose           本次不用本地输入框，打开键照常交给 Claude Code；一直不用：ccdt config ccdt.compose off\n不指定服务端时连接上一次连接的服务端。\n\n终端里：\n  Ctrl+]                 在底部打开本地输入框：在本机写好整条消息，打字不用等网络，上方 Claude Code 照常显示；\n                         Enter 发出，再按一次收起。换成 F2：ccdt config ccdt.compose f2\n\n用法和本地的 claude 一样：窗口开着它就一直运行，断网会自动接回；退出 Claude Code 或关掉窗口就结束。\n\n本地分支：--yolo / --dangerously-skip-permissions 将终端或 -p 任务设为 bypassPermissions。模式保存在会话中，使用 --permission-mode default 切回手动审批。';
-      agents: 'ccdt 供程序和其他 agent 使用：把任务交给服务端上的 Claude Code，跟进到它完成。\n会话和图形客户端里的是同一个：窗口里能看到它在做什么，也能插话、批准。\n\n派发（写法同 claude -p）：\n  ccdt -p "任务" [选项]\n    默认在当前目录的项目里新建会话；-c 接这个项目最近的会话；-r <会话> 接指定会话\n    --bg                    发出后立即返回会话 ID，不等结果\n    --queue                 排进会话的队列：前面的这一轮（和排着的）做完后作为新的一轮发出，\n                            等的就是它那一轮；会话空闲、队列为空时立即发出\n    --output-format text|json|stream-json   默认 text：只输出 Claude 最后的回复；\n                            stream-json 逐行输出文字、思考、工具调用与结果、状态\n    --permission-mode auto|default|plan|acceptEdits|bypassPermissions\n    --model <模型>  --effort low|medium|high|xhigh|max  --title <标题>\n    --timeout <秒>          最多等这么久；到时仍在运行就返回（退出码 6）\n  任务也可以从标准输入传入：echo "任务" | ccdt -p\n\n跟进（<会话> 写会话 ID，可只写开头几位）：\n  ccdt status <会话> [--json]     在做什么、在等什么、任务清单做到哪\n  ccdt wait <会话> [--timeout 秒] [--output-format …]   等到这一轮结束或需要人处理\n  ccdt tell <会话> "补充"          追加指示；Claude 正在做时加进这一轮，用来中途纠偏；\n                                  加 --queue 改为排队，等这一轮做完再发。\n                                  多行内容请通过标准输入传入，例如 cat notes.txt | ccdt tell ab12cd34\n  ccdt approve <会话> [--mode auto|acceptEdits|default]   批准请求；--mode 只用于计划\n  ccdt deny <会话> ["意见"]        拒绝；对计划，意见是让它怎么改\n  ccdt answer <会话> "答案1" ["答案2" …]   按顺序回答 Claude 的提问；多选用逗号隔开\n  ccdt logs <会话> [--last N] [--json]   最近 N 条（默认 20）对话和工具调用\n  ccdt stop <会话>                停止这一轮；会话开在 ccdt 终端里时关闭终端；在等额度重置时，取消自动继续\n  ccdt mute|unmute <会话>         免打扰或恢复：派发的会话不想打扰人时用\n  ccdt sessions [--all] --json    列出会话\n\n本机 MCP（写法同 claude mcp，非交互即可执行，改完即时生效）：\n  ccdt mcp list [--json] [--server <名称>]        列出这台电脑配置的 MCP（密钥已打码）\n  ccdt mcp get <名称> [--json] [--server <名称>]  查看一项配置（密钥已打码）\n  ccdt mcp add [选项] <名称> <命令|URL> [-- 参数…]  添加：-t stdio|http|sse、-e KEY=VAL、-H "K: V"、--cwd、--server、--all-services\n  ccdt mcp add-json [--server <名称>|--all-services] <名称> <JSON|->  用 JSON 添加（- 表示从标准输入读）\n  ccdt mcp remove <名称>                          删除\n  ccdt mcp enable|disable [--server <名称>|--all-services] <名称>     开关\n  新加的默认只给当前服务端用，enable/disable 默认只改当前服务端；--server 指定服务端，--all-services 给所有服务端。\n\nACP：会说 Agent Client Protocol 的编辑器和 agent（Zed、JetBrains、acpx 等）把 ccdt acp 配成 agent 命令即可，\n会话就在启动它的目录对应的项目里。\n\n退出码：0 完成（或 --bg 已发出）；2 在等批准、回答或终端里的确认；3 失败；4 已停止（排着的消息因队列暂停或被撤回而没发出也是 4）；5 连不上或未登录；\n6 到 --timeout 时仍在运行；1 其他错误。结果在标准输出，说明和下一步该怎么做在标准错误。\n\njson 结果：{"session_id","state","result","is_error","approval"?,"queued"?,"continues_at"?}。state 为 completed、background（这一轮\n结束，后台任务还在运行，完成后 Claude 会自动接着做）、awaiting_approval、awaiting_answer、awaiting_terminal（ccdt 终端在等确认）、\nfailed、cancelled、running，以及 --queue 时的 queue_paused（队列暂停，这条还排着）、withdrawn（被撤回）。\ncontinues_at 只在套餐额度用尽、服务端会自动继续时才有，是额度重置的时间；ccdt status --json 里是\n"usage_limit":{"resets_at","continues"}。\nqueued 是会话队列里还排着的：{"count","paused"}，ccdt status --json 里也有。\napproval 说明在等什么：{"kind":"tool","tool","input","reason"?}、{"kind":"plan","plan"}\n或 {"kind":"question","questions":[{"question","options","multiSelect"}]}。\n\n审批：Claude 请求批准或提问时，ccdt -p 和 ccdt wait 停下来，交给调用方用 approve、deny、answer 处理。\n这三个命令回复后像 ccdt -p 一样接着等、输出结果、退出码相同，等待期间提供这台电脑的执行通道；\n加 --bg 只回复不等（之后命令要在这台电脑上运行时，需图形客户端或 ccdt online 开着）。\n图形客户端里同时也能处理，谁先回答算谁的。要少被问，派发时带 --permission-mode。\n\n会话开在 ccdt 终端里时：tell、-p -r 和 acp 像在终端里输入一样发进去（Claude 正在做时加进这一轮），\nwait 等到 Claude 说完；终端在等确认时返回 awaiting_terminal，要在终端里处理。\n\n额度用尽：这一轮报 failed（退出码 3）。额度重置后服务端会在同一会话里自动继续，会话所在的电脑那时要在线\n（图形客户端或 ccdt online 开着）；不需要的话用 ccdt stop <会话> 取消。发新消息也会取消它，不要重复派发同一个任务。\n\n用法提示：\n- 任务长时，把 ccdt -p 放进你自己的后台任务里跑，它结束时你就会得知；或用 --bg 发出，之后 ccdt wait。\n- Claude 在哪台电脑上执行命令：会话所在的那台，新建的会话就是运行 ccdt 的这台。\n  ccdt -p 等待期间自己提供这台电脑的执行通道；用 --bg 发出后，要有图形客户端或 ccdt online 开着。\n- 从服务端发到这台电脑的命令里，ccdt 默认用那个服务端（不改用户的默认服务端）；没有登录那个服务端时会报错，用 --server 指定。\n\n本地分支：--yolo / --dangerously-skip-permissions 将终端或 -p 任务设为 bypassPermissions。模式保存在会话中，使用 --permission-mode default 切回手动审批。';
+      main: 'ccdt：在自己的终端里使用 CC Desk Tunnel 服务端上的原版 Claude Code，与图形客户端共用会话。\n\n用法：\n  ccdt                   接着当前目录这个项目最近的会话；没有就新建\n  ccdt -r                从当前项目的会话里选一个打开（加 --all 从全部会话里选）\n  ccdt new [标题]        在当前目录新建会话；加 --agent codex 新建 Codex 会话\n                         （ccdt --agent codex 接着这个目录最近的 Codex 会话）\n  ccdt sessions [--all]  列出当前项目的会话；--all 列出全部；--json 输出 JSON\n  ccdt online            不开终端，让这台电脑保持在线，Claude 可以在这里执行命令、留后台服务；\n                         断线自动重连，Ctrl+C 结束。无图形界面的服务器上可放到后台运行\n  ccdt forward           端口转发：列出；add <端口> <地址> [名称] 添加，remove 删除，on|off 开关；\n                         添加和打开须在终端里确认\n  ccdt mcp               本机 MCP：list 列出，get 查看，add|add-json 添加，remove 删除，enable|disable 开关；\n                         写法同 claude mcp，修改后即时生效\n  ccdt memory            当前项目的记忆：单独一份还是和哪些项目共用；--json 输出 JSON。\n                         link <项目> 关联到另一个项目的记忆，unlink 取消关联，\n                         use <项目|default> --session <会话> 让一个会话用别的项目的记忆\n  ccdt devices           你的各台电脑：名字、主机名、是否在线、Claude 连接用的主机名；--json 输出 JSON。\n                         rename <电脑> <名字> 起名，rename <电脑> 不写名字时恢复为主机名\n  ccdt usage [--here]    订阅额度与调用统计；--here 只统计这台电脑\n  ccdt account           Claude 账号：当前用订阅还是 API key；api-key 添加或更换 API key，\n                         api-key remove 删除，use subscription|api-key 切换；--json 输出 JSON\n  ccdt config            查看和修改设置：在终端里用方向键逐项选择\n  ccdt config 名称 [值]  查看或修改一项，供脚本使用；值写 default 恢复默认\n  ccdt server            已登录的服务端：选一个作为默认连接的，或登录新的\n  ccdt login [wss 地址]  登录服务端；不写地址时从图形客户端保存的里选。--fingerprint 证书指纹，\n                         --token-stdin 从标准输入读凭据，--no-save 不保存\n  ccdt logout            退出一个服务端（登录了几个时先选），其他的不受影响\n  ccdt open <会话 ID>    按 ID 打开（ID 可只写开头几位），供脚本使用\n  ccdt upgrade [--yes]   升级服务端（升级前会问；--yes 不问），再把 ccdt 换成与服务端相同的版本；\n                         有会话正在运行时会说明，可以选择强行升级（--force 不问）\n  ccdt upgrade --check   只检查有没有新版本\n  ccdt --version         版本，须与服务端相同\n\n供程序和其他 agent 使用（写法同 claude -p；详见 ccdt help agents）：\n  ccdt -p "任务"         在当前目录的项目里新建会话、发出任务，这一轮结束后输出 Claude 的回复\n                         -c 接最近的会话，-r <会话> 接指定的会话，--bg 发出后立即返回，\n                         --queue 排进队列，等前面的做完再作为新的一轮发出\n  ccdt status <会话>     在做什么、在等什么、任务清单做到哪\n  ccdt tell <会话> "…"   追加指示，运行中就加进这一轮。可通过管道传入内容，加 --queue 改为排队\n  ccdt wait <会话>       等到这一轮结束，或 Claude 等人批准、回答\n  ccdt approve|deny <会话>  批准或拒绝 Claude 等待的请求，再等到它下次停下；ccdt answer <会话> "答案" 回答提问\n  ccdt logs <会话>       最近的对话和工具调用\n  ccdt stop <会话>       停止正在进行的这一轮；会话开在 ccdt 终端里时关闭终端\n  ccdt mute|unmute <会话>  免打扰：各窗口不提醒、插件不推送这个会话；unmute 恢复\n  ccdt acp               作为 ACP（Agent Client Protocol）agent 运行，供 Zed、JetBrains、acpx 等接入；\n                         加 --agent codex 提供 Codex 会话\n\n选项：\n  -s                     先选服务端，再做后面的事，如 ccdt -s -r\n  --server <名称>        直接指定服务端：图形客户端里的连接名、主机名或地址，写出能区分的一段即可\n  --compose              本次一开始就打开本地输入框；一直如此：ccdt config ccdt.composeOpen on\n  --no-compose           本次不用本地输入框，打开键照常交给 Claude Code；一直不用：ccdt config ccdt.compose off\n不指定服务端时连接上一次连接的服务端。\n\n终端里：\n  Ctrl+]                 在底部打开本地输入框：在本机写好整条消息，打字不用等网络，上方 Claude Code 照常显示；\n                         Enter 发出，再按一次收起。换成 F2：ccdt config ccdt.compose f2\n\n用法和本地的 claude 一样：窗口开着它就一直运行，断网会自动接回；退出 Claude Code 或关掉窗口就结束。\n\n本地分支：--yolo / --dangerously-skip-permissions 将终端或 -p 任务设为 bypassPermissions。模式保存在会话中，使用 --permission-mode default 切回手动审批。';
+      agents: 'ccdt 供程序和其他 agent 使用：把任务交给服务端上的 Claude Code，跟进到它完成。\n会话和图形客户端里的是同一个：窗口里能看到它在做什么，也能插话、批准。\n\n派发（写法同 claude -p）：\n  ccdt -p "任务" [选项]\n    默认在当前目录的项目里新建会话；-c 接这个项目最近的会话；-r <会话> 接指定会话\n    --bg                    发出后立即返回会话 ID，不等结果\n    --queue                 排进会话的队列：前面的这一轮（和排着的）做完后作为新的一轮发出，\n                            等的就是它那一轮；会话空闲、队列为空时立即发出\n    --output-format text|json|stream-json   默认 text：只输出 Claude 最后的回复；\n                            stream-json 逐行输出文字、思考、工具调用与结果、状态\n    --permission-mode auto|default|plan|acceptEdits|bypassPermissions\n    --model <模型>  --effort low|medium|high|xhigh|max  --title <标题>\n    --agent claude|codex    新会话的 agent：默认 Claude Code，服务端提供 Codex 时可选 Codex；\n                            与 -c 一起用时接着这种 agent 最近的会话\n    --timeout <秒>          最多等这么久；到时仍在运行就返回（退出码 6）\n  任务也可以从标准输入传入：echo "任务" | ccdt -p\n\n跟进（<会话> 写会话 ID，可只写开头几位）：\n  ccdt status <会话> [--json]     在做什么、在等什么、任务清单做到哪\n  ccdt wait <会话> [--timeout 秒] [--output-format …]   等到这一轮结束或需要人处理\n  ccdt tell <会话> "补充"          追加指示；Claude 正在做时加进这一轮，用来中途纠偏；\n                                  加 --queue 改为排队，等这一轮做完再发。\n                                  多行内容请通过标准输入传入，例如 cat notes.txt | ccdt tell ab12cd34\n  ccdt approve <会话> [--mode auto|acceptEdits|default]   批准请求；--mode 只用于计划\n  ccdt deny <会话> ["意见"]        拒绝；对计划，意见是让它怎么改\n  ccdt answer <会话> "答案1" ["答案2" …]   按顺序回答 Claude 的提问；多选用逗号隔开\n  ccdt logs <会话> [--last N] [--json]   最近 N 条（默认 20）对话和工具调用\n  ccdt stop <会话>                停止这一轮；会话开在 ccdt 终端里时关闭终端；在等额度重置时，取消自动继续\n  ccdt mute|unmute <会话>         免打扰或恢复：派发的会话不想打扰人时用\n  ccdt sessions [--all] --json    列出会话\n\n本机 MCP（写法同 claude mcp，非交互即可执行，改完即时生效）：\n  ccdt mcp list [--json] [--server <名称>]        列出这台电脑配置的 MCP（密钥已打码）\n  ccdt mcp get <名称> [--json] [--server <名称>]  查看一项配置（密钥已打码）\n  ccdt mcp add [选项] <名称> <命令|URL> [-- 参数…]  添加：-t stdio|http|sse、-e KEY=VAL、-H "K: V"、--cwd、--server、--all-services\n  ccdt mcp add-json [--server <名称>|--all-services] <名称> <JSON|->  用 JSON 添加（- 表示从标准输入读）\n  ccdt mcp remove <名称>                          删除\n  ccdt mcp enable|disable [--server <名称>|--all-services] <名称>     开关\n  新加的默认只给当前服务端用，enable/disable 默认只改当前服务端；--server 指定服务端，--all-services 给所有服务端。\n\nACP：会说 Agent Client Protocol 的编辑器和 agent（Zed、JetBrains、acpx 等）把 ccdt acp 配成 agent 命令即可，\n会话就在启动它的目录对应的项目里。\n\n退出码：0 完成（或 --bg 已发出）；2 在等批准、回答或终端里的确认；3 失败；4 已停止（排着的消息因队列暂停或被撤回而没发出也是 4）；5 连不上或未登录；\n6 到 --timeout 时仍在运行；1 其他错误。结果在标准输出，说明和下一步该怎么做在标准错误。\n\njson 结果：{"session_id","state","result","is_error","approval"?,"queued"?,"continues_at"?}。state 为 completed、background（这一轮\n结束，后台任务还在运行，完成后 Claude 会自动接着做）、awaiting_approval、awaiting_answer、awaiting_terminal（ccdt 终端在等确认）、\nfailed、cancelled、running，以及 --queue 时的 queue_paused（队列暂停，这条还排着）、withdrawn（被撤回）。\ncontinues_at 只在套餐额度用尽、服务端会自动继续时才有，是额度重置的时间；ccdt status --json 里是\n"usage_limit":{"resets_at","continues"}。\nqueued 是会话队列里还排着的：{"count","paused"}，ccdt status --json 里也有。\napproval 说明在等什么：{"kind":"tool","tool","input","reason"?}、{"kind":"plan","plan"}\n或 {"kind":"question","questions":[{"question","options","multiSelect"}]}。\n\n审批：Claude 请求批准或提问时，ccdt -p 和 ccdt wait 停下来，交给调用方用 approve、deny、answer 处理。\n这三个命令回复后像 ccdt -p 一样接着等、输出结果、退出码相同，等待期间提供这台电脑的执行通道；\n加 --bg 只回复不等（之后命令要在这台电脑上运行时，需图形客户端或 ccdt online 开着）。\n图形客户端里同时也能处理，谁先回答算谁的。要少被问，派发时带 --permission-mode。\n\n会话开在 ccdt 终端里时：tell、-p -r 和 acp 像在终端里输入一样发进去（Claude 正在做时加进这一轮），\nwait 等到 Claude 说完；终端在等确认时返回 awaiting_terminal，要在终端里处理。\n\n额度用尽：这一轮报 failed（退出码 3）。额度重置后服务端会在同一会话里自动继续，会话所在的电脑那时要在线\n（图形客户端或 ccdt online 开着）；不需要的话用 ccdt stop <会话> 取消。发新消息也会取消它，不要重复派发同一个任务。\n\n用法提示：\n- 任务长时，把 ccdt -p 放进你自己的后台任务里跑，它结束时你就会得知；或用 --bg 发出，之后 ccdt wait。\n- Claude 在哪台电脑上执行命令：会话所在的那台，新建的会话就是运行 ccdt 的这台。\n  ccdt -p 等待期间自己提供这台电脑的执行通道；用 --bg 发出后，要有图形客户端或 ccdt online 开着。\n- 从服务端发到这台电脑的命令里，ccdt 默认用那个服务端（不改用户的默认服务端）；没有登录那个服务端时会报错，用 --server 指定。\n\n本地分支：--yolo / --dangerously-skip-permissions 将终端或 -p 任务设为 bypassPermissions。模式保存在会话中，使用 --permission-mode default 切回手动审批。';
     };
     cancelled: '已取消。';
     unknownCommand: '没有这个命令：{{command}}';
@@ -988,7 +1004,7 @@ export type Resources = {
       attachmentsTooLarge: '附件合计过大，请分次发送';
       localChannel: 'Codex 本机通道异常';
       permissionModes: '仅支持 default 和 bypassPermissions';
-      help: 'codexdt login [隧道登录参数]\ncodexdt [-c | -r <Codex 隧道会话 ID>] [--server <服务名>] [--yolo | --no-yolo] [-p "任务"]\n  默认转发服务端官方 Codex TUI。--native 启动本机 TUI，--line 使用行式终端\n  --codex-version 显示客户端原生模式（--native、-i）选用的项目 Codex CLI 版本\n                  默认全屏模式的服务端 Codex 版本见界面标题\n  -i, --image     附加客户端图片，可重复使用\n  -m, --model     指定原生模式模型\n  -c, --continue  继续此设备当前目录的最近会话\n  -r, --resume    恢复指定会话（隧道 ID 或本项目的 Codex 线程 ID）\n  -p, --print     输出最终回答并退出\n  --yolo, --dangerously-skip-permissions, --dangerously-bypass-approvals-and-sandbox\n                  默认开启。允许命令以客户端用户身份执行，无沙箱，无需审批\n  --no-yolo, --permission-mode default\n                  默认和行式模式逐条确认，--native 使用只读沙箱并按需审批\ncodexdt acp [--server <服务名>] [--no-yolo]\n  作为 ACP（Agent Client Protocol）agent 运行，供 Zed、JetBrains、acpx 等接入\n  /exit 或 Ctrl+C 退出';
+      help: 'codexdt login [隧道登录参数]\ncodexdt [-c | -r <会话 ID>] [--server <服务名>] [--yolo | --no-yolo] [-m <模型>] ["第一条消息"]\ncodexdt -p "任务" [-c | -r <会话 ID>]\n  服务端提供 Codex 会话时，codexdt 建在平台会话上：图形客户端、Web 和手机都能看到并插话，\n  命令经执行通道在本机运行，本机无需安装 Codex。终端里是服务端的官方 Codex TUI\n  不带 -c 新建 Codex 会话；带上文字时作为第一条消息发出\n  -c, --continue  继续当前目录最近的 Codex 会话\n  -r, --resume    打开指定会话（平台会话 ID 的前几位即可；旧版的 Codex 线程 ID 会先导入）\n  -p, --print     派发任务并输出最终回答，同 ccdt -p --agent codex；退出码与 ccdt -p 相同\n  -m, --model     指定模型\n  --yolo, --dangerously-skip-permissions, --dangerously-bypass-approvals-and-sandbox\n                  默认开启。会话以 YOLO（绕过权限）模式运行，删除检查命中时仍会询问\n  --no-yolo, --permission-mode default\n                  逐条询问\n  --legacy        使用旧版 Codex 通道（服务端未提供 Codex 会话时自动使用）\n  旧版通道的模式：--native 启动本机 TUI，--line 使用行式终端，-i/--image 附加客户端图片（可重复）\n  --codex-version 显示客户端原生模式（--native、-i）选用的项目 Codex CLI 版本\ncodexdt acp [--server <服务名>] [--legacy]\n  作为 ACP（Agent Client Protocol）agent 运行，供 Zed、JetBrains、acpx 等接入；\n  服务端提供 Codex 会话时同 ccdt acp --agent codex\n  /exit 或 Ctrl+C 退出（旧版行式终端）';
       sessionClosed: '会话已关闭';
       noProjectCodex: '缺少项目 Codex CLI，请更新 codexdt 安装包';
       noNative: '当前服务端不支持原生 Codex 模式';
@@ -4127,6 +4143,29 @@ export type Resources = {
     terminalStatus: {
       clientDirectory: '客户端目录  {{path}}';
     };
+    codexRun: {
+      unavailable: '这个服务没有配置 Codex：在服务端设置 PROXY_CODEX_PATH 后才能新建 Codex 会话。';
+      agentFixed: '会话发出第一条消息后就不能再换 agent，请新建一个会话。';
+      cannotStart: '服务端无法启动 Codex（{{detail}}）：请安装 Codex CLI 并检查 PROXY_CODEX_PATH。';
+      login: '服务端的 Codex 没有登录：请在服务端运行 codex login 后重试。';
+      threadMissing: '找不到这个会话的 Codex 记录（{{detail}}），没有继续，也没有新建线程。';
+      threadFailed: 'Codex 无法为这个会话新建线程：{{detail}}';
+      exited: '服务端的 Codex 意外退出：{{detail}}';
+      elicitation: '有 MCP 服务请 Codex 填写表单，本服务暂时无法显示，已拒绝。';
+      accountFailed: '没能读取 Codex 账号：{{detail}}';
+      importNoDevice: '只有连到服务端的电脑才能导入自己的 Codex 会话。';
+      importNone: '旧版 Codex 通道没有这个目录可导入的会话。';
+    };
+    codexVersions: {
+      unavailable: '这个安装只运行 PROXY_CODEX_PATH 指定的 Codex CLI。';
+      busy: '正在安装或查询 Codex CLI，完成后再试。';
+      noCustom: '还没有安装自定义版本的 Codex CLI。';
+      checkFailed: '没能查到 Codex CLI 的最新版本：{{reason}}';
+      unknownLatest: 'npm 没有给出最新版本号：{{found}}';
+      installFailed: 'Codex CLI {{version}} 没有装上：{{reason}}';
+      wrongVersion: '装好的程序报告版本是 {{found}}，不是 {{version}}。';
+      disabled: '这个服务没有 Codex：设置 PROXY_CODEX_PATH 才会提供。';
+    };
   };
   session: {
     agent: {
@@ -4748,6 +4787,13 @@ export type Resources = {
       continues: '额度已用尽，{{at}} 自动继续';
       resets: '额度已用尽，{{at}} 重置';
       label: '额度用尽';
+    };
+    agentKind: {
+      label: 'Agent';
+      claude: 'Claude Code';
+      codex: 'Codex';
+      hint: '这个会话用哪种 agent：发出第一条消息前可以选，之后不变';
+      fixed: '这个会话由服务端的 Codex 回答';
     };
   };
   settings: {
@@ -5570,6 +5616,37 @@ export type Resources = {
       name: '名字';
       renameHint: '留空恢复为主机名 {{hostname}}。Claude 连接它用的主机名不变，以前对话里写的照样有效。';
     };
+    codexVersions: {
+      heading: 'Codex CLI 版本';
+      intro: '可在服务端配置的 Codex CLI 之外再装一个自定义版本，分别选择 Codex 会话和它的终端用哪个。改动对之后启动的会话生效。';
+      unavailable: '这种安装方式只能使用 PROXY_CODEX_PATH 指定的 Codex CLI。';
+      bundled: '配置的版本';
+      bundledDetail: 'PROXY_CODEX_PATH 指定的 Codex CLI';
+      custom: '自定义版本';
+      customDetail: '未经本服务测试，出问题时切回配置的版本';
+      none: '未安装';
+      remove: '卸载';
+      latest: '上游最新版';
+      latestDetail: 'npm 上的最新版本是 {{version}}';
+      latestUnknown: '尚未查到';
+      checking: '正在查询最新版本…';
+      installLatest: '安装最新版';
+      installVersion: '安装 {{version}}';
+      upToDate: '已是最新';
+      specific: '安装指定版本';
+      specificDetail: '替换现有的自定义版本';
+      install: '安装';
+      installing: '正在安装 {{version}}，需要几分钟';
+      chat: '对话使用';
+      chatDetail: '客户端、浏览器和 ccdt 里的 Codex 会话';
+      terminal: '终端使用';
+      terminalDetail: 'ccdt 打开的 Codex 会话终端';
+      bundledOption: '配置的 {{version}}';
+      customOption: '自定义 {{version}}';
+      installed: '已安装 {{version}}';
+      installingState: '安装中';
+      specificPlaceholder: '如 {{version}}';
+    };
   };
 };
 export type Messages = {
@@ -5766,6 +5843,20 @@ export type Messages = {
   'account:token.label': Record<string, never>;
   'account:token.copy': Record<string, never>;
   'account:token.close': Record<string, never>;
+  'account:codex.title': Record<string, never>;
+  'account:codex.refresh': Record<string, never>;
+  'account:codex.reading': Record<string, never>;
+  'account:codex.state': Record<string, never>;
+  'account:codex.signedIn': Record<string, never>;
+  'account:codex.signedOut': Record<string, never>;
+  'account:codex.signInHint': Record<string, never>;
+  'account:codex.plan': Record<string, never>;
+  'account:codex.version': Record<string, never>;
+  'account:codex.window': Record<string, never>;
+  'account:codex.minutes': { count: number };
+  'account:codex.hours': { count: number };
+  'account:codex.days': { count: number };
+  'account:codex.reached': Record<string, never>;
   'browser:title': Record<string, never>;
   'browser:help': Record<string, never>;
   'browser:address': Record<string, never>;
@@ -8498,6 +8589,25 @@ export type Messages = {
   'service:codex.badTerminalMessage': Record<string, never>;
   'service:codex.attachmentPath': Record<string, never>;
   'service:terminalStatus.clientDirectory': { path: Value };
+  'service:codexRun.unavailable': Record<string, never>;
+  'service:codexRun.agentFixed': Record<string, never>;
+  'service:codexRun.cannotStart': { detail: Value };
+  'service:codexRun.login': Record<string, never>;
+  'service:codexRun.threadMissing': { detail: Value };
+  'service:codexRun.threadFailed': { detail: Value };
+  'service:codexRun.exited': { detail: Value };
+  'service:codexRun.elicitation': Record<string, never>;
+  'service:codexRun.accountFailed': { detail: Value };
+  'service:codexRun.importNoDevice': Record<string, never>;
+  'service:codexRun.importNone': Record<string, never>;
+  'service:codexVersions.unavailable': Record<string, never>;
+  'service:codexVersions.busy': Record<string, never>;
+  'service:codexVersions.noCustom': Record<string, never>;
+  'service:codexVersions.checkFailed': { reason: Value };
+  'service:codexVersions.unknownLatest': { found: Value };
+  'service:codexVersions.installFailed': { version: Value; reason: Value };
+  'service:codexVersions.wrongVersion': { found: Value; version: Value };
+  'service:codexVersions.disabled': Record<string, never>;
   'session:agent.history': { count: Value };
   'session:agent.hideHistory': Record<string, never>;
   'session:agent.title': Record<string, never>;
@@ -8978,6 +9088,11 @@ export type Messages = {
   'session:limit.continues': { at: Value };
   'session:limit.resets': { at: Value };
   'session:limit.label': Record<string, never>;
+  'session:agentKind.label': Record<string, never>;
+  'session:agentKind.claude': Record<string, never>;
+  'session:agentKind.codex': Record<string, never>;
+  'session:agentKind.hint': Record<string, never>;
+  'session:agentKind.fixed': Record<string, never>;
   'settings:wait.connect.title': Record<string, never>;
   'settings:wait.connect.detail': Record<string, never>;
   'settings:wait.ssh.title': Record<string, never>;
@@ -9573,4 +9688,33 @@ export type Messages = {
   'settings:devices.renameTitle': Record<string, never>;
   'settings:devices.name': Record<string, never>;
   'settings:devices.renameHint': { hostname: Value };
+  'settings:codexVersions.heading': Record<string, never>;
+  'settings:codexVersions.intro': Record<string, never>;
+  'settings:codexVersions.unavailable': Record<string, never>;
+  'settings:codexVersions.bundled': Record<string, never>;
+  'settings:codexVersions.bundledDetail': Record<string, never>;
+  'settings:codexVersions.custom': Record<string, never>;
+  'settings:codexVersions.customDetail': Record<string, never>;
+  'settings:codexVersions.none': Record<string, never>;
+  'settings:codexVersions.remove': Record<string, never>;
+  'settings:codexVersions.latest': Record<string, never>;
+  'settings:codexVersions.latestDetail': { version: Value };
+  'settings:codexVersions.latestUnknown': Record<string, never>;
+  'settings:codexVersions.checking': Record<string, never>;
+  'settings:codexVersions.installLatest': Record<string, never>;
+  'settings:codexVersions.installVersion': { version: Value };
+  'settings:codexVersions.upToDate': Record<string, never>;
+  'settings:codexVersions.specific': Record<string, never>;
+  'settings:codexVersions.specificDetail': Record<string, never>;
+  'settings:codexVersions.install': Record<string, never>;
+  'settings:codexVersions.installing': { version: Value };
+  'settings:codexVersions.chat': Record<string, never>;
+  'settings:codexVersions.chatDetail': Record<string, never>;
+  'settings:codexVersions.terminal': Record<string, never>;
+  'settings:codexVersions.terminalDetail': Record<string, never>;
+  'settings:codexVersions.bundledOption': { version: Value };
+  'settings:codexVersions.customOption': { version: Value };
+  'settings:codexVersions.installed': { version: Value };
+  'settings:codexVersions.installingState': Record<string, never>;
+  'settings:codexVersions.specificPlaceholder': { version: Value };
 };

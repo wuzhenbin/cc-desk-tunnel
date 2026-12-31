@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { NativeSettings } from '@cc-desk-tunnel/protocol';
 import { useT } from './i18n.ts';
 import { cliSettingGroups } from './setting-fields.ts';
@@ -10,6 +10,10 @@ import ClaudeVersionSettings from './ClaudeVersionSettings.tsx';
 // Edits the official CLI's user settings on the cloud host. Each change is saved at once; "默认" removes the
 // key so the CLI's own default applies.
 export default function SettingsPanel({ client }: { client: ProxyClient }) {
+  // Where the service has Codex, its CLI's versions are kept beside Claude Code's.
+  const codex = useSyncExternalStore(client.subscribe, () =>
+    client.getSnapshot().agents.includes('codex'),
+  );
   const t = useT();
   const [values, setValues] = useState<NativeSettings | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -97,6 +101,7 @@ export default function SettingsPanel({ client }: { client: ProxyClient }) {
   return (
     <Page title={t('settings:section.claude.name')} intro={t('settings:cli.intro')}>
       <ClaudeVersionSettings client={client} />
+      {codex && <ClaudeVersionSettings client={client} cli="codex" />}
       {failure && (
         <p className="error-text" role="alert">
           {failure}

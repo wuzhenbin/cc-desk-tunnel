@@ -9,6 +9,14 @@ export function permissionMode(values) {
   return 'bypassPermissions';
 }
 
+// The agent --agent names for a new session: claude (the default) or codex, where the server offers it.
+export function agentOption(values) {
+  const agent = values.agent;
+  if (agent === undefined || agent === 'claude') return undefined;
+  if (agent !== 'codex') throw new Error(`--agent takes claude or codex, not ${agent}`);
+  return agent;
+}
+
 export async function configureSession(service, session, values) {
   const mode = permissionMode(values);
   if (!mode && !values.model && !values.effort) return;
